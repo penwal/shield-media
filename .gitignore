@@ -1,0 +1,8 @@
+.gradle/
+.kotlin/
+build/
+.idea/
+*.iml
+.DS_Store
+# libmpv is downloaded by `gradlew :app:fetchLibmpv`, not committed (120 MB).
+/native/

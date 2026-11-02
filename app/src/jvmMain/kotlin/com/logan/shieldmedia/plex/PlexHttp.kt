@@ -1,0 +1,93 @@
+package com.logan.shieldmedia.plex
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.DeserializationStrategy
+import kotlinx.serialization.json.Json
+import okhttp3.HttpUrl
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+
+class PlexException(val code: Int, message: String) : Exception(message) {
+    val isUnauthorized: Boolean get() = code == 401
+}
+
+/** Identity Plex wants on every request; it is how the device shows up under "Authorized Devices". */
+data class PlexClientInfo(
+    val clientId: String,
+    val product: String = "Shield Media",
+    val version: String = "1.0.0",
+)
+
+/** How this PC shows up in Plex ("Authorized Devices", "Now Playing"). */
+private val deviceName: String = System.getenv("COMPUTERNAME")?.takeIf { it.isNotBlank() } ?: "Windows PC"
+
+internal val plexJson = Json {
+    ignoreUnknownKeys = true
+    explicitNulls = false
+    coerceInputValues = true
+}
+
+internal class PlexHttp(private val client: OkHttpClient) {
+
+    private fun headers(info: PlexClientInfo, token: String?): Map<String, String> = buildMap {
+        put("Accept", "application/json")
+        put("X-Plex-Client-Identifier", info.clientId)
+        put("X-Plex-Product", info.product)
+        put("X-Plex-Version", info.version)
+        put("X-Plex-Platform", "Windows")
+        put("X-Plex-Platform-Version", System.getProperty("os.version").orEmpty())
+        put("X-Plex-Device", "Windows PC")
+        put("X-Plex-Device-Name", deviceName)
+        put("X-Plex-Model", "PC")
+        if (token != null) put("X-Plex-Token", token)
+    }
+
+    suspend fun <T> get(
+        url: HttpUrl,
+        info: PlexClientInfo,
+        token: String?,
+        deserializer: DeserializationStrategy<T>,
+        client: OkHttpClient = this.client,
+    ): T = execute(url, "GET", info, token, client).let { plexJson.decodeFromString(deserializer, it) }
+
+    suspend fun <T> post(
+        url: HttpUrl,
+        info: PlexClientInfo,
+        token: String?,
+        deserializer: DeserializationStrategy<T>,
+    ): T = execute(url, "POST", info, token, client).let { plexJson.decodeFromString(deserializer, it) }
+
+    /** Fire-and-check request whose body we don't need (timeline, scrobble). */
+    suspend fun send(url: HttpUrl, info: PlexClientInfo, token: String?, method: String = "GET") {
+        execute(url, method, info, token, client)
+    }
+
+    /** Plex identity headers as query parameters, for URLs handed to the player. */
+    fun identityQuery(info: PlexClientInfo): Map<String, String> =
+        headers(info, null).filterKeys { it.startsWith("X-Plex-") }
+
+    /** Returns true if the server answers at all; used to pick a working connection. */
+    suspend fun ping(url: HttpUrl, info: PlexClientInfo, token: String?, client: OkHttpClient): Boolean =
+        runCatching { execute(url, "GET", info, token, client) }.isSuccess
+
+    private suspend fun execute(
+        url: HttpUrl,
+        method: String,
+        info: PlexClientInfo,
+        token: String?,
+        client: OkHttpClient,
+    ): String = withContext(Dispatchers.IO) {
+        val request = Request.Builder()
+            .url(url)
+            .apply { headers(info, token).forEach { (k, v) -> header(k, v) } }
+            .method(method, if (method == "POST" || method == "PUT") ByteArray(0).toRequestBody() else null)
+            .build()
+        client.newCall(request).execute().use { response ->
+            val body = response.body.string()
+            if (!response.isSuccessful) throw PlexException(response.code, "HTTP ${response.code} for ${url.encodedPath}")
+            body
+        }
+    }
+}

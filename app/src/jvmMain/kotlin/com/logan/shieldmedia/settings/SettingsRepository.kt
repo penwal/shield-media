@@ -1,0 +1,65 @@
+package com.logan.shieldmedia.settings
+
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
+import com.logan.shieldmedia.platform.AppDirs
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+
+data class PlayerSettings(
+    /** Sends Dolby/DTS audio to a receiver untouched instead of decoding it on the PC. */
+    val audioPassthrough: Boolean = false,
+    val showStatsOverlay: Boolean = false,
+    val liveBuffer: LiveBuffer = LiveBuffer.Balanced,
+    val uiSize: UiSize = UiSize.Standard,
+)
+
+/** Overall interface size, on top of Windows' own display scaling. */
+enum class UiSize(val label: String, val scale: Float) {
+    Compact("Compact", 0.85f),
+    Standard("Standard", 1.0f),
+    Large("Large", 1.15f),
+}
+
+enum class LiveBuffer(val label: String, val millis: Int, val detail: String) {
+    Fast("Fast", 1_000, "Quickest channel changes; may stutter on weaker streams"),
+    Balanced("Balanced", 3_000, "Good for most providers"),
+    Stable("Stable", 6_000, "Slower channel changes; rides out unreliable streams"),
+}
+
+class SettingsRepository {
+    private val store = AppDirs.preferences("settings")
+
+    private object Keys {
+        val AudioPassthrough = booleanPreferencesKey("audio_passthrough")
+        val StatsOverlay = booleanPreferencesKey("stats_overlay")
+        val LiveBufferKey = intPreferencesKey("live_buffer")
+        val UiSizeKey = intPreferencesKey("ui_size")
+    }
+
+    val playerSettings: Flow<PlayerSettings> = store.data.map { p ->
+        PlayerSettings(
+            audioPassthrough = p[Keys.AudioPassthrough] ?: false,
+            showStatsOverlay = p[Keys.StatsOverlay] ?: false,
+            liveBuffer = LiveBuffer.entries.getOrNull(p[Keys.LiveBufferKey] ?: -1) ?: LiveBuffer.Balanced,
+            uiSize = UiSize.entries.getOrNull(p[Keys.UiSizeKey] ?: -1) ?: UiSize.Standard,
+        )
+    }
+
+    suspend fun setAudioPassthrough(value: Boolean) {
+        store.edit { it[Keys.AudioPassthrough] = value }
+    }
+
+    suspend fun setUiSize(value: UiSize) {
+        store.edit { it[Keys.UiSizeKey] = value.ordinal }
+    }
+
+    suspend fun setLiveBuffer(value: LiveBuffer) {
+        store.edit { it[Keys.LiveBufferKey] = value.ordinal }
+    }
+
+    suspend fun setShowStatsOverlay(value: Boolean) {
+        store.edit { it[Keys.StatsOverlay] = value }
+    }
+}

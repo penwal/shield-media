@@ -1,0 +1,490 @@
+package com.logan.shieldmedia.iptv.ui
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.List
+import androidx.compose.material.icons.filled.Fullscreen
+import androidx.compose.material.icons.filled.FullscreenExit
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.key.utf16CodePoint
+import androidx.compose.ui.input.pointer.PointerButton
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.onPointerEvent
+import androidx.compose.ui.input.pointer.pointerHoverIcon
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import coil3.compose.AsyncImage
+import com.logan.shieldmedia.designsystem.BackHandler
+import com.logan.shieldmedia.designsystem.LocalWindowControls
+import com.logan.shieldmedia.designsystem.ShieldColors
+import com.logan.shieldmedia.designsystem.ShieldIcon
+import com.logan.shieldmedia.designsystem.ShieldIcons
+import com.logan.shieldmedia.designsystem.ShieldListItem
+import com.logan.shieldmedia.iptv.Channel
+import com.logan.shieldmedia.iptv.ChannelFilter
+import com.logan.shieldmedia.iptv.IptvRepository
+import com.logan.shieldmedia.iptv.Program
+import com.logan.shieldmedia.platform.formatClock
+import com.logan.shieldmedia.player.HiddenPointer
+import com.logan.shieldmedia.player.OptionsPanel
+import com.logan.shieldmedia.player.OsdButton
+import com.logan.shieldmedia.player.OsdVectorButton
+import com.logan.shieldmedia.player.PanelRow
+import com.logan.shieldmedia.player.PlaybackConfig
+import com.logan.shieldmedia.player.Spinner
+import com.logan.shieldmedia.player.VolumeControl
+import com.logan.shieldmedia.player.audioOptions
+import com.logan.shieldmedia.player.mpv.MpvEnd
+import com.logan.shieldmedia.player.mpv.MpvPlayer
+import com.logan.shieldmedia.player.mpv.VideoOverlay
+import com.logan.shieldmedia.player.mpv.VideoSurface
+import com.logan.shieldmedia.player.mpvOptions
+import com.logan.shieldmedia.player.subtitleOptions
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+private const val CONTROLS_MS = 4_000L
+private const val NUMBER_ENTRY_MS = 1_400L
+private const val MAX_RETRIES = 6
+private val AUDIO_DELAY_STEPS = listOf(-300, -200, -100, -50, 0, 50, 100, 200, 300)
+
+private enum class LiveOverlay { None, Channels, Options }
+
+/**
+ * Full-screen live TV. One player for the whole session, so changing channel only swaps the
+ * stream — the fastest zap there is.
+ *
+ * Mouse: move to see what's on and the controls · the list button (or Enter) opens the channel
+ * list · right-click for audio and subtitles · double-click for full screen.
+ * Keyboard: ↑/↓ or Page Up/Down change channel · digits jump to a channel number · Backspace goes
+ * to the last channel · F full screen · M mute · +/- or the wheel set the volume.
+ */
+@OptIn(ExperimentalComposeUiApi::class)
+@Composable
+fun LivePlayerScreen(
+    repo: IptvRepository,
+    playlistId: Long,
+    filter: ChannelFilter,
+    startChannelId: Long,
+    config: PlaybackConfig,
+    onExit: () -> Unit,
+) {
+    val player = remember { MpvPlayer(config.mpvOptions(live = true)) }
+    val window = LocalWindowControls.current
+    var channels by remember { mutableStateOf<List<Channel>>(emptyList()) }
+    var index by remember { mutableIntStateOf(-1) }
+    var lastIndex by remember { mutableIntStateOf(-1) }
+    val nowNext = remember { mutableStateMapOf<String, List<Program>>() }
+
+    val buffering by player.buffering.collectAsState()
+    val loaded by player.loaded.collectAsState()
+    val tracks by player.tracks.collectAsState()
+    var failed by remember { mutableStateOf<String?>(null) }
+    var retries by remember { mutableIntStateOf(0) }
+    var controlsUntil by remember { mutableLongStateOf(0L) }
+    var controlsVisible by remember { mutableStateOf(true) }
+    var numberEntry by remember { mutableStateOf("") }
+    var overlay by remember { mutableStateOf(LiveOverlay.None) }
+    var audioDelayMs by remember { mutableIntStateOf(0) }
+    var volume by remember { mutableIntStateOf(100) }
+    var muted by remember { mutableStateOf(false) }
+    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    val upStep = remember { if (repo.upIsNextChannel) 1 else -1 }
+    val scope = rememberCoroutineScope()
+    var reconnectJob by remember { mutableStateOf<Job?>(null) }
+
+    fun showControls() {
+        controlsUntil = System.currentTimeMillis() + CONTROLS_MS
+        controlsVisible = true
+    }
+
+    /** Reopens the current channel's stream with a fresh connection, after [afterMs]. */
+    fun reconnect(afterMs: Long) {
+        val channel = channels.getOrNull(index) ?: return
+        reconnectJob?.cancel()
+        reconnectJob = scope.launch {
+            delay(afterMs)
+            player.load(channel.streamUrl)
+        }
+    }
+
+    /** Live streams hiccup: reconnect quietly, backing off a little each time, before giving up. */
+    fun retryOrFail() {
+        if (retries < MAX_RETRIES) {
+            retries++
+            reconnect(minOf(1_000L * retries, 4_000L))
+        } else {
+            failed = "This channel isn't available right now."
+        }
+    }
+
+    fun tune(newIndex: Int) {
+        if (channels.isEmpty()) return
+        reconnectJob?.cancel()
+        val wrapped = (newIndex + channels.size) % channels.size
+        if (wrapped != index) lastIndex = index
+        index = wrapped
+        failed = null
+        retries = 0
+        player.load(channels[wrapped].streamUrl)
+        showControls()
+    }
+
+    LaunchedEffect(playlistId, filter) {
+        val list = repo.channels(playlistId, filter)
+        channels = list
+        val start = list.indexOfFirst { it.id == startChannelId }.coerceAtLeast(0)
+        tune(start)
+        val ids = list.mapNotNull { it.epgId }
+        val t = System.currentTimeMillis()
+        nowNext.putAll(repo.programs(playlistId, ids, t, t + 6 * 60 * 60_000L))
+    }
+
+    // mpv lets go of the video window when the screen leaves (VideoSurface), then it's freed.
+    DisposableEffect(player) { onDispose { player.release() } }
+
+    LaunchedEffect(player) {
+        // A live stream never really ends: the server closed the connection. Reconnect.
+        player.ended.collect { end ->
+            when (end) {
+                MpvEnd.Finished -> retryOrFail()
+                is MpvEnd.Failed -> retryOrFail()
+            }
+        }
+    }
+    LaunchedEffect(loaded, buffering) { if (loaded && !buffering) retries = 0 }
+    LaunchedEffect(audioDelayMs) { player.setProperty("audio-delay", (-audioDelayMs / 1000.0).toString()) }
+    LaunchedEffect(volume) { player.setVolume(volume) }
+    LaunchedEffect(muted) { player.setProperty("mute", if (muted) "yes" else "no") }
+
+    LaunchedEffect(controlsUntil, overlay) {
+        if (overlay != LiveOverlay.None) return@LaunchedEffect
+        delay((controlsUntil - System.currentTimeMillis()).coerceAtLeast(0))
+        if (System.currentTimeMillis() >= controlsUntil) controlsVisible = false
+    }
+    LaunchedEffect(numberEntry) {
+        if (numberEntry.isEmpty()) return@LaunchedEffect
+        delay(NUMBER_ENTRY_MS)
+        val target = numberEntry.toIntOrNull()
+        numberEntry = ""
+        val i = channels.indexOfFirst { it.number == target }
+        if (i >= 0) tune(i)
+    }
+    LaunchedEffect(Unit) {
+        while (true) {
+            now = System.currentTimeMillis()
+            delay(15_000)
+        }
+    }
+
+    BackHandler {
+        when {
+            overlay != LiveOverlay.None -> overlay = LiveOverlay.None
+            else -> onExit()
+        }
+    }
+
+    val current = channels.getOrNull(index)
+    val programs = current?.epgId?.let { nowNext[it] }.orEmpty()
+    val onNow = programs.firstOrNull { it.isAiring(now) }
+    val upNext = programs.firstOrNull { it.start >= (onNow?.stop ?: now) }
+
+    fun onKey(event: KeyEvent): Boolean {
+        if (event.type != KeyEventType.KeyDown) return false
+        if (overlay != LiveOverlay.None) return false
+        val ch = event.utf16CodePoint.toChar()
+        when {
+            ch.isDigit() -> if (numberEntry.length < 5) numberEntry += ch
+            event.key == Key.DirectionUp -> tune(index + upStep)
+            event.key == Key.DirectionDown -> tune(index - upStep)
+            event.key == Key.PageUp || event.key == Key.ChannelUp -> tune(index + 1)
+            event.key == Key.PageDown || event.key == Key.ChannelDown -> tune(index - 1)
+            event.key == Key.Backspace || event.key == Key.LastChannel -> if (lastIndex >= 0) tune(lastIndex)
+            event.key == Key.Enter || event.key == Key.NumPadEnter -> overlay = LiveOverlay.Channels
+            event.key == Key.DirectionLeft || event.key == Key.DirectionRight || event.key == Key.I -> showControls()
+            event.key == Key.F -> window.toggleFullscreen()
+            event.key == Key.M -> { muted = !muted; showControls() }
+            ch == '+' || ch == '=' -> { volume = (volume + 5).coerceAtMost(100); muted = false; showControls() }
+            ch == '-' -> { volume = (volume - 5).coerceAtLeast(0); showControls() }
+            else -> return false
+        }
+        return true
+    }
+
+    Box(Modifier.fillMaxSize().background(Color.Black)) {
+        VideoSurface(player, Modifier.fillMaxSize())
+    }
+
+    VideoOverlay(onKeyEvent = ::onKey) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .onPointerEvent(PointerEventType.Move) { showControls() }
+                .onPointerEvent(PointerEventType.Scroll) { e ->
+                    val dy = e.changes.first().scrollDelta.y
+                    volume = (volume - (dy * 5).toInt()).coerceIn(0, 100)
+                    muted = false
+                    showControls()
+                }
+                .onPointerEvent(PointerEventType.Press) { e ->
+                    if (e.button == PointerButton.Secondary) overlay = LiveOverlay.Options
+                }
+                .pointerInput(Unit) {
+                    detectTapGestures(
+                        onTap = { if (overlay != LiveOverlay.None) overlay = LiveOverlay.None else showControls() },
+                        onDoubleTap = { window.toggleFullscreen() },
+                    )
+                }
+                .then(if (!controlsVisible && overlay == LiveOverlay.None) Modifier.pointerHoverIcon(HiddenPointer) else Modifier),
+        ) {
+            if ((buffering || !loaded) && failed == null && current != null) {
+                Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
+                    AsyncImage(current.logo, contentDescription = null, contentScale = ContentScale.Fit, modifier = Modifier.size(160.dp, 90.dp))
+                    Spinner(Modifier.padding(top = 20.dp))
+                }
+            }
+            failed?.let {
+                Text(
+                    it,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = ShieldColors.OnSurfaceMuted,
+                    modifier = Modifier.align(Alignment.Center).background(ShieldColors.Surface, RoundedCornerShape(12.dp)).padding(24.dp),
+                )
+            }
+
+            AnimatedVisibility(
+                visible = controlsVisible && overlay == LiveOverlay.None,
+                enter = fadeIn(tween(200)),
+                exit = fadeOut(tween(300)),
+                modifier = Modifier.align(Alignment.TopStart),
+            ) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.7f), Color.Transparent)))
+                        .padding(horizontal = 24.dp, vertical = 20.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    OsdVectorButton(Icons.AutoMirrored.Filled.ArrowBack, "Back to the guide", onExit)
+                    Text(filter.label, style = MaterialTheme.typography.titleMedium, color = Color.White)
+                    Spacer(Modifier.weight(1f))
+                    VolumeControl(volume, muted, onVolume = { volume = it; muted = false }, onToggleMute = { muted = !muted })
+                    OsdVectorButton(Icons.AutoMirrored.Filled.List, "Channels", { overlay = LiveOverlay.Channels })
+                    OsdButton(ShieldIcons.Subtitles, "Audio and subtitles", { overlay = LiveOverlay.Options })
+                    OsdVectorButton(if (window.isFullscreen) Icons.Filled.FullscreenExit else Icons.Filled.Fullscreen, "Full screen", { window.toggleFullscreen() })
+                }
+            }
+
+            AnimatedVisibility(
+                visible = controlsVisible && current != null && overlay == LiveOverlay.None,
+                enter = slideInVertically(tween(220)) { it / 4 } + fadeIn(tween(200)),
+                exit = slideOutVertically(tween(160)) { it / 4 } + fadeOut(tween(150)),
+                modifier = Modifier.align(Alignment.BottomCenter),
+            ) {
+                if (current != null) InfoBanner(current, onNow, upNext, now)
+            }
+
+            if (numberEntry.isNotEmpty()) {
+                Text(
+                    numberEntry,
+                    fontSize = 56.sp,
+                    color = Color.White,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(40.dp)
+                        .background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(12.dp))
+                        .padding(horizontal = 24.dp, vertical = 8.dp),
+                )
+            }
+
+            AnimatedVisibility(
+                visible = overlay == LiveOverlay.Channels,
+                enter = slideInHorizontally(tween(250)) { -it / 3 } + fadeIn(tween(200)),
+                exit = slideOutHorizontally(tween(200)) { -it / 3 } + fadeOut(tween(150)),
+                modifier = Modifier.align(Alignment.CenterStart),
+            ) {
+                MiniGuide(
+                    channels = channels,
+                    currentIndex = index,
+                    nowNext = nowNext,
+                    now = now,
+                    filterLabel = filter.label,
+                    onPick = {
+                        tune(it)
+                        overlay = LiveOverlay.None
+                    },
+                )
+            }
+
+            AnimatedVisibility(
+                visible = overlay == LiveOverlay.Options,
+                enter = slideInHorizontally(tween(250)) { it / 3 } + fadeIn(tween(200)),
+                exit = slideOutHorizontally(tween(200)) { it / 3 } + fadeOut(tween(150)),
+                modifier = Modifier.align(Alignment.CenterEnd),
+            ) {
+                OptionsPanel(
+                    title = "Audio & subtitles",
+                    rows = buildList {
+                        add(PanelRow.Header("Audio"))
+                        tracks.audioOptions().forEach { o ->
+                            add(PanelRow.Option(o.title, o.detail, o.selected) { o.id?.let(player::selectAudio); overlay = LiveOverlay.None })
+                        }
+                        add(PanelRow.Header("Audio delay"))
+                        AUDIO_DELAY_STEPS.forEach { ms ->
+                            add(PanelRow.Option(if (ms == 0) "Off" else "%+d ms".format(ms), null, audioDelayMs == ms) { audioDelayMs = ms })
+                        }
+                        add(PanelRow.Header("Subtitles"))
+                        tracks.subtitleOptions().forEach { o ->
+                            add(PanelRow.Option(o.title, o.detail, o.selected) { player.selectSubtitle(o.id); overlay = LiveOverlay.None })
+                        }
+                    },
+                    emptyText = "No tracks",
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun InfoBanner(channel: Channel, onNow: Program?, upNext: Program?, now: Long) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.9f))))
+            .padding(start = 48.dp, end = 48.dp, top = 80.dp, bottom = 36.dp),
+        verticalAlignment = Alignment.Bottom,
+        horizontalArrangement = Arrangement.spacedBy(24.dp),
+    ) {
+        Box(
+            Modifier.size(width = 150.dp, height = 84.dp).background(ShieldColors.Surface.copy(alpha = 0.8f), RoundedCornerShape(10.dp)).padding(10.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            AsyncImage(channel.logo, contentDescription = null, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
+        }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("${channel.number}", style = MaterialTheme.typography.titleLarge, color = ShieldColors.Accent)
+                Text(channel.name, style = MaterialTheme.typography.titleLarge, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (channel.favorite) ShieldIcon(ShieldIcons.Heart, contentDescription = "Favorite", size = 18.dp, tint = ShieldColors.Accent)
+            }
+            if (onNow != null) {
+                Text(onNow.title, style = MaterialTheme.typography.headlineSmall, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(formatClock(onNow.start), style = MaterialTheme.typography.labelLarge, color = ShieldColors.OnSurfaceMuted)
+                    Box(Modifier.weight(1f).height(4.dp).background(Color.White.copy(alpha = 0.2f), RoundedCornerShape(2.dp))) {
+                        Box(Modifier.fillMaxWidth(onNow.progress(now)).height(4.dp).background(ShieldColors.Accent, RoundedCornerShape(2.dp)))
+                    }
+                    Text(formatClock(onNow.stop), style = MaterialTheme.typography.labelLarge, color = ShieldColors.OnSurfaceMuted)
+                }
+            } else {
+                Text("No guide information", style = MaterialTheme.typography.titleMedium, color = ShieldColors.OnSurfaceMuted)
+            }
+            upNext?.let {
+                Text(
+                    "Next  ${formatClock(it.start)}  ${it.title}",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = ShieldColors.OnSurfaceMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+/** Channel list over the picture: what's on everywhere, without leaving the channel. */
+@Composable
+private fun MiniGuide(
+    channels: List<Channel>,
+    currentIndex: Int,
+    nowNext: Map<String, List<Program>>,
+    now: Long,
+    filterLabel: String,
+    onPick: (Int) -> Unit,
+) {
+    val listState = rememberLazyListState(initialFirstVisibleItemIndex = (currentIndex - 3).coerceAtLeast(0))
+    Column(
+        Modifier
+            .fillMaxHeight()
+            .width(480.dp)
+            .background(Brush.horizontalGradient(listOf(Color.Black.copy(alpha = 0.94f), Color.Black.copy(alpha = 0.8f))))
+            // Clicks inside the list stay in the list.
+            .pointerInput(Unit) { detectTapGestures { } }
+            .padding(top = 32.dp, start = 20.dp, end = 12.dp),
+    ) {
+        Text(filterLabel, style = MaterialTheme.typography.titleLarge, color = ShieldColors.OnSurface, modifier = Modifier.padding(start = 16.dp, bottom = 12.dp))
+        LazyColumn(state = listState, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            itemsIndexed(channels, key = { _, ch -> ch.id }) { i, ch ->
+                val onNow = ch.epgId?.let { nowNext[it] }?.firstOrNull { it.isAiring(now) }
+                ShieldListItem(
+                    selected = i == currentIndex,
+                    onClick = { onPick(i) },
+                    leadingContent = {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text("${ch.number}", style = MaterialTheme.typography.labelLarge, modifier = Modifier.width(34.dp))
+                            AsyncImage(ch.logo, contentDescription = null, contentScale = ContentScale.Fit, modifier = Modifier.size(48.dp, 30.dp))
+                        }
+                    },
+                    headlineContent = { Text(ch.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    supportingContent = {
+                        Text(onNow?.title ?: "No guide information", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    },
+                )
+            }
+        }
+    }
+}

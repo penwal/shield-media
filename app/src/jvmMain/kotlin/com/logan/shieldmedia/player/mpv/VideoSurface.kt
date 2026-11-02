@@ -1,0 +1,168 @@
+package com.logan.shieldmedia.player.mpv
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.awt.SwingPanel
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.isBackPressed
+import androidx.compose.ui.input.pointer.onPointerEvent
+import com.logan.shieldmedia.designsystem.LocalBackDispatcher
+import androidx.compose.ui.unit.DpSize
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogWindow
+import androidx.compose.ui.window.WindowPosition
+import androidx.compose.ui.window.rememberDialogState
+import com.sun.jna.Native
+import java.awt.Canvas
+import java.awt.Rectangle
+import java.awt.Window
+import java.awt.event.ComponentAdapter
+import java.awt.event.ComponentEvent
+import java.awt.event.WindowAdapter
+import java.awt.event.WindowEvent
+import javax.swing.JFrame
+
+/** The app's main window, for things that sit on top of it (the video controls layer). */
+val LocalMainWindow = staticCompositionLocalOf<JFrame?> { null }
+
+/**
+ * Where mpv draws the picture: a native child window inside the Compose layout. Compose can't
+ * draw on top of it (it's a separate native surface), so controls go in a [VideoOverlay].
+ */
+@Composable
+fun VideoSurface(player: MpvPlayer, modifier: Modifier = Modifier) {
+    SwingPanel(
+        background = Color.Black,
+        factory = { MpvCanvas(player) },
+        modifier = modifier,
+    )
+}
+
+private class MpvCanvas(private val player: MpvPlayer) : Canvas() {
+    init {
+        background = java.awt.Color.BLACK
+    }
+
+    override fun addNotify() {
+        super.addNotify()
+        player.attach(Native.getComponentID(this))
+    }
+
+    override fun removeNotify() {
+        // mpv must let go of the window before it's destroyed; it resumes on the next addNotify.
+        player.detach()
+        super.removeNotify()
+    }
+}
+
+/**
+ * Compose content drawn over the video: a borderless, see-through window that sits exactly over
+ * the main window's content and follows it as it moves, resizes or goes full screen. Clicks and
+ * keys land here while it's up.
+ */
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
+@Composable
+fun VideoOverlay(
+    onKeyEvent: (KeyEvent) -> Boolean = { false },
+    onPreviewKeyEvent: (KeyEvent) -> Boolean = { false },
+    content: @Composable BoxScope.() -> Unit,
+) {
+    val main = LocalMainWindow.current ?: return
+    val back = LocalBackDispatcher.current
+    var bounds by remember { mutableStateOf(main.contentBoundsOnScreen()) }
+    var mainVisible by remember { mutableStateOf(main.state != JFrame.ICONIFIED) }
+    DisposableEffect(main) {
+        val follow = object : ComponentAdapter() {
+            override fun componentMoved(e: ComponentEvent) { bounds = main.contentBoundsOnScreen() }
+            override fun componentResized(e: ComponentEvent) { bounds = main.contentBoundsOnScreen() }
+        }
+        val states = object : WindowAdapter() {
+            override fun windowStateChanged(e: WindowEvent) {
+                mainVisible = main.state != JFrame.ICONIFIED
+                bounds = main.contentBoundsOnScreen()
+            }
+        }
+        main.addComponentListener(follow)
+        main.contentPane.addComponentListener(follow)
+        main.addWindowStateListener(states)
+        onDispose {
+            main.removeComponentListener(follow)
+            main.contentPane.removeComponentListener(follow)
+            main.removeWindowStateListener(states)
+        }
+    }
+
+    // Window positions and sizes are in AWT's scaled units, which are Compose's dp.
+    val state = rememberDialogState()
+    state.position = WindowPosition(bounds.x.dp, bounds.y.dp)
+    state.size = DpSize(bounds.width.dp, bounds.height.dp)
+    DialogWindow(
+        onCloseRequest = {},
+        state = state,
+        visible = mainVisible,
+        title = "",
+        undecorated = true,
+        transparent = true,
+        resizable = false,
+        onPreviewKeyEvent = onPreviewKeyEvent,
+        onKeyEvent = { e ->
+            onKeyEvent(e) || (e.type == KeyEventType.KeyDown && e.key == Key.Escape && back.dispatch())
+        },
+    ) {
+        DisposableEffect(bounds) {
+            window.toFront()
+            onDispose { }
+        }
+        // A near-invisible fill so the whole area takes the mouse (fully clear pixels click through).
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.004f))
+                .onPointerEvent(PointerEventType.Press) { e ->
+                    if (e.buttons.isBackPressed) back.dispatch()
+                },
+        ) { content() }
+    }
+}
+
+private fun JFrame.contentBoundsOnScreen(): Rectangle =
+    if (!contentPane.isShowing) bounds else Rectangle(contentPane.locationOnScreen, contentPane.size)
+
+internal fun Window.isMinimized() = this is JFrame && state == JFrame.ICONIFIED
+
+/** Draws a [MpvOutput.Frames] player's picture, cropped to fill like [ContentScale.Crop]. */
+@Composable
+fun VideoFrameImage(player: MpvPlayer, modifier: Modifier = Modifier) {
+    val source by player.frames.collectAsState()
+    val frame by (source ?: return).collectAsState()
+    val current = frame ?: return
+    androidx.compose.foundation.Canvas(modifier) {
+        val img = current.image
+        val scale = maxOf(size.width / img.width, size.height / img.height)
+        val w = img.width * scale
+        val h = img.height * scale
+        drawImage(
+            image = img,
+            dstOffset = androidx.compose.ui.unit.IntOffset(((size.width - w) / 2).toInt(), ((size.height - h) / 2).toInt()),
+            dstSize = androidx.compose.ui.unit.IntSize(w.toInt(), h.toInt()),
+            filterQuality = androidx.compose.ui.graphics.FilterQuality.Medium,
+        )
+    }
+}
