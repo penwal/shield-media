@@ -60,9 +60,15 @@ class MpvPlayer(
     /** Extra mpv options for this player, applied before it starts (e.g. "user-agent"). */
     private val options: Map<String, String> = emptyMap(),
     private val output: MpvOutput = MpvOutput.Window,
+    /** [MpvOutput.Window] only: upscale videos smaller than the screen with NVIDIA RTX Video Super Resolution. */
+    private val rtxUpscale: Boolean = false,
 ) {
     private val lib get() = Libmpv.instance
     @Volatile private var ctx: Pointer? = null
+    private var windowHandle: Long? = null
+    /** The RTX upscaling factor in use; 1 means off. */
+    @Volatile var upscaleFactor = 1.0
+        private set
     private var eventThread: Thread? = null
     private val pending = ArrayList<(Pointer) -> Unit>()
 
@@ -110,10 +116,13 @@ class MpvPlayer(
             opt("vo", "libmpv")
             opt("hwdec", "auto-copy")
         } else if (windowHandle != null) {
+            this.windowHandle = windowHandle
+            upscaleFactor = 1.0
             opt("wid", windowHandle.toString())
             opt("vo", "gpu-next")
             opt("gpu-api", "d3d11")
-            opt("hwdec", "auto-safe")
+            // RTX upscaling works on Direct3D 11 decoded frames, so ask for those first.
+            opt("hwdec", if (rtxUpscale) "d3d11va,auto-safe" else "auto-safe")
             // With Windows HDR turned on, HDR and Dolby Vision go out as HDR; otherwise tone-mapped.
             opt("target-colorspace-hint", "yes")
             opt("video-sync", "display-resample")
@@ -311,9 +320,37 @@ class MpvPlayer(
                 val w = getProperty("dwidth")?.toIntOrNull()
                 val h = getProperty("dheight")?.toIntOrNull()
                 _videoSize.value = if (w != null && h != null && w > 0 && h > 0) w to h else null
+                if (rtxUpscale && output == MpvOutput.Window) updateUpscale()
             }
             "track-list" -> _tracks.value = readTracks()
         }
+    }
+
+    /**
+     * Has the GPU upscale the picture to fit the screen the video window is on, with NVIDIA's
+     * RTX Video Super Resolution. Measured from the decoded size (before filters), so it settles
+     * after one change. HDR is left alone: it goes out untouched instead.
+     */
+    private fun updateUpscale() {
+        val w = getProperty("video-params/dw")?.toIntOrNull() ?: return
+        val h = getProperty("video-params/dh")?.toIntOrNull() ?: return
+        val hdr = getProperty("video-params/gamma") in setOf("pq", "hlg")
+        val (sw, sh) = screenSize() ?: return
+        val fit = minOf(sw.toDouble() / w, sh.toDouble() / h).coerceAtMost(4.0)
+        val factor = if (hdr || fit < 1.05) 1.0 else Math.round(fit * 100) / 100.0
+        if (factor == upscaleFactor) return
+        upscaleFactor = factor
+        setProperty("vf", if (factor > 1.0) "@rtx:d3d11vpp=scaling-mode=nvidia:scale=$factor" else "")
+    }
+
+    /** The video window's monitor, in pixels. */
+    private fun screenSize(): Pair<Int, Int>? {
+        val user32 = com.sun.jna.platform.win32.User32.INSTANCE
+        val hwnd = com.sun.jna.platform.win32.WinDef.HWND(Pointer(windowHandle ?: return null))
+        val info = com.sun.jna.platform.win32.WinUser.MONITORINFO()
+        val monitor = user32.MonitorFromWindow(hwnd, com.sun.jna.platform.win32.WinUser.MONITOR_DEFAULTTONEAREST)
+        if (!user32.GetMonitorInfo(monitor, info).booleanValue()) return null
+        return with(info.rcMonitor) { (right - left) to (bottom - top) }
     }
 
     private fun readTracks(): List<MpvTrack> {

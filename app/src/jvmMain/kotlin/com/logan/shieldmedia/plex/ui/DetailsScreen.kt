@@ -1,5 +1,14 @@
 package com.logan.shieldmedia.plex.ui
 
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.DownloadDone
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.runtime.collectAsState
+import androidx.compose.ui.graphics.vector.ImageVector
+import com.logan.shieldmedia.downloads.DownloadManager
+import com.logan.shieldmedia.downloads.DownloadState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -147,6 +156,7 @@ class PlexDetailsViewModel(private val env: PlexEnv, private val ratingKey: Stri
 fun PlexDetailsScreen(
     env: PlexEnv,
     ratingKey: String,
+    downloads: DownloadManager,
     onOpen: (PlexItem) -> Unit,
     onPlay: PlexPlayHandler,
 ) {
@@ -171,7 +181,7 @@ fun PlexDetailsScreen(
                         item(key = "hero") {
                             // Coming back up to the buttons shows the whole hero again, title included.
                             Box(Modifier.onFocusChanged { if (it.hasFocus) scope.launch { listState.animateScrollToItem(0) } }) {
-                                DetailsHero(env, item, vm, onPlay)
+                                DetailsHero(env, item, vm, downloads, onPlay)
                             }
                         }
                         if (item.type == "show" && vm.seasons.isNotEmpty()) {
@@ -190,7 +200,7 @@ fun PlexDetailsScreen(
 }
 
 @Composable
-private fun DetailsHero(env: PlexEnv, item: PlexItem, vm: PlexDetailsViewModel, onPlay: PlexPlayHandler) {
+private fun DetailsHero(env: PlexEnv, item: PlexItem, vm: PlexDetailsViewModel, downloads: DownloadManager, onPlay: PlexPlayHandler) {
     Column(
         Modifier
             .fillMaxWidth()
@@ -253,6 +263,7 @@ private fun DetailsHero(env: PlexEnv, item: PlexItem, vm: PlexDetailsViewModel, 
                     modifier = Modifier.focusMemory(vm.focus, "remove"),
                 )
             }
+            DownloadButton(downloads, env, item, vm)
         }
         val credits = listOfNotNull(
             item.genres.take(3).joinToString(", ") { it.tag }.ifBlank { null },
@@ -261,6 +272,60 @@ private fun DetailsHero(env: PlexEnv, item: PlexItem, vm: PlexDetailsViewModel, 
         if (credits.isNotBlank()) {
             Text(credits, style = MaterialTheme.typography.bodySmall, color = ShieldColors.OnSurfaceFaint)
         }
+    }
+}
+
+/**
+ * Download (a movie or episode) or Download season (a show), as one button that also shows
+ * how it's going: click again to pause, resume or retry.
+ */
+@Composable
+private fun DownloadButton(downloads: DownloadManager, env: PlexEnv, item: PlexItem, vm: PlexDetailsViewModel) {
+    val all by downloads.downloads.collectAsState()
+    val scope = rememberCoroutineScope()
+    var problem by remember { mutableStateOf<String?>(null) }
+    fun mine(key: String) = all.firstOrNull { it.serverId == env.server.id && it.ratingKey == key }
+    fun start(items: List<PlexItem>) {
+        problem = null
+        scope.launch { items.forEach { downloads.add(env, it).onFailure { e -> problem = e.message } } }
+    }
+
+    val text: String
+    val icon: ImageVector
+    val onClick: () -> Unit
+    when (item.type) {
+        "movie", "episode" -> {
+            val d = mine(item.ratingKey)
+            val percent = d?.let { (it.progress * 100).toInt() } ?: 0
+            when (d?.state) {
+                null -> { text = "Download"; icon = Icons.Filled.Download; onClick = { start(listOf(item)) } }
+                DownloadState.Done -> { text = "Downloaded"; icon = Icons.Filled.DownloadDone; onClick = {} }
+                DownloadState.Downloading -> { text = "Downloading $percent%"; icon = Icons.Filled.Pause; onClick = { downloads.pause(d.id) } }
+                DownloadState.Queued -> { text = "Waiting to download"; icon = Icons.Filled.Schedule; onClick = { downloads.pause(d.id) } }
+                DownloadState.Paused -> { text = "Paused $percent%"; icon = Icons.Filled.Download; onClick = { downloads.resume(d.id) } }
+                DownloadState.Failed -> { text = "Download failed, retry"; icon = Icons.Filled.Refresh; onClick = { downloads.resume(d.id) } }
+            }
+        }
+        "show" -> {
+            val episodes = vm.episodes?.takeIf { it.isNotEmpty() } ?: return
+            val season = vm.selectedSeason?.title ?: "season"
+            val saved = episodes.mapNotNull { mine(it.ratingKey) }
+            val done = saved.count { it.state == DownloadState.Done }
+            when {
+                done == episodes.size -> { text = "$season downloaded"; icon = Icons.Filled.DownloadDone; onClick = {} }
+                saved.size == episodes.size -> { text = "Downloading $season ($done of ${episodes.size})"; icon = Icons.Filled.Download; onClick = {} }
+                else -> {
+                    text = "Download $season"
+                    icon = Icons.Filled.Download
+                    onClick = { start(episodes.filter { e -> saved.none { it.ratingKey == e.ratingKey } }) }
+                }
+            }
+        }
+        else -> return
+    }
+    SecondaryButton(text = text, icon = icon, onClick = onClick, modifier = Modifier.focusMemory(vm.focus, "download"))
+    problem?.let {
+        Text(it, style = MaterialTheme.typography.bodySmall, color = ShieldColors.OnSurfaceMuted, modifier = Modifier.widthIn(max = 360.dp))
     }
 }
 

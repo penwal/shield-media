@@ -92,6 +92,8 @@ fun SideMenu(
 
         MenuItem(Destination.Search.asEntry(), currentSection, onSelect)
         MenuItem(Destination.Home.asEntry(), currentSection, onSelect)
+        // Always here, even offline: downloads play with no server.
+        MenuItem(Destination.Downloads.asEntry(), currentSection, onSelect)
 
         // One entry per Plex library (Blu-Ray, Movies, TV Shows...), straight from the server.
         if (libraries.isNotEmpty()) {

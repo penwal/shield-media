@@ -83,6 +83,9 @@ internal class MpvFrames(private val mpv: Pointer, private val sizeOf: () -> Pai
 
             // A fresh immutable image per frame: the one on screen is never written while it's drawn.
             val bytes = buffer.getByteArray(0, rowBytes * h)
+            // bgr0's fourth byte is padding (mpv leaves it 0), but Skia can still read it as alpha
+            // even for an OPAQUE image: the frame then blends into the artwork behind it.
+            for (i in 3 until bytes.size step 4) bytes[i] = -1
             val image = Image.makeRaster(ImageInfo(w, h, ColorType.BGRA_8888, ColorAlphaType.OPAQUE), bytes, rowBytes)
             _frames.value = VideoFrame(image.toComposeImageBitmap(), ++frameId)
         }

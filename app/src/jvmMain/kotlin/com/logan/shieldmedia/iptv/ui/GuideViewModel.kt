@@ -11,8 +11,10 @@ import androidx.lifecycle.viewModelScope
 import com.logan.shieldmedia.iptv.Channel
 import com.logan.shieldmedia.iptv.ChannelFilter
 import com.logan.shieldmedia.iptv.IptvRepository
+import com.logan.shieldmedia.iptv.LiveSearchResults
 import com.logan.shieldmedia.iptv.Program
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 
@@ -181,6 +183,35 @@ class GuideViewModel(private val repo: IptvRepository) : ViewModel() {
     fun hasCatchup(channel: Channel, program: Program, now: Long): Boolean =
         channel.catchupDays > 0 && program.title.isNotEmpty() && program.stop <= now &&
             program.start >= now - channel.catchupDays * DAY_MS
+
+    // ---- search ----
+
+    var searchQuery by mutableStateOf("")
+        private set
+    /** Null until something has been typed. */
+    var searchResults by mutableStateOf<LiveSearchResults?>(null)
+        private set
+    private var searchJob: Job? = null
+
+    fun search(query: String) {
+        searchQuery = query
+        searchJob?.cancel()
+        val q = query.trim()
+        if (q.isEmpty()) {
+            searchResults = null
+            return
+        }
+        searchJob = viewModelScope.launch {
+            delay(250) // wait for typing to pause
+            searchResults = repo.search(playlistId, q)
+        }
+    }
+
+    fun clearSearch() = search("")
+
+    val reminders get() = repo.reminders
+
+    fun catchupUrl(channel: Channel, program: Program): String? = repo.catchupUrl(channel, program)
 
     // ---- parental lock & reminders (thin pass-throughs so the screen talks to one object) ----
 

@@ -1,5 +1,8 @@
 package com.logan.shieldmedia.navigation
 
+import com.logan.shieldmedia.downloads.Download
+import com.logan.shieldmedia.downloads.DownloadPlayRoute
+import com.logan.shieldmedia.downloads.DownloadsScreen
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.core.tween
@@ -92,6 +95,7 @@ private const val IPTV_ADD_ROUTE = "iptv/add"
 private const val VOD_DETAILS_ROUTE = "iptv/vod/details"
 private const val VOD_PLAY_ROUTE = "vod_play?kind={kind}&id={id}&ext={ext}&title={title}&series={series}&seriesTitle={seriesTitle}&fromStart={fromStart}"
 private const val LIVE_ROUTE = "live?playlist={playlist}&filter={filter}&channel={channel}"
+private const val DOWNLOAD_PLAY_ROUTE = "download_play?id={id}"
 
 typealias PlayHandler = (uri: String, title: String, startMs: Long) -> Unit
 
@@ -169,7 +173,11 @@ private fun RootGraph(container: AppContainer, rootNav: NavHostController) {
                 onPlayLive = { channel, filter ->
                     rootNav.navigate("live?playlist=${channel.playlistId}&filter=${enc(filter.key)}&channel=${channel.id}")
                 },
+                onPlayDownload = { d -> rootNav.navigate("download_play?id=${enc(d.id)}") },
             )
+        }
+        composable(DOWNLOAD_PLAY_ROUTE, arguments = listOf(navArgument("id") { type = NavType.StringType; defaultValue = "" })) { entry ->
+            DownloadPlayRoute(container, entry.str("id").orEmpty(), onExit = { rootNav.popBackStack() })
         }
         composable(
             VOD_PLAY_ROUTE,
@@ -296,6 +304,7 @@ private fun RootGraph(container: AppContainer, rootNav: NavHostController) {
                 PlexDetailsScreen(
                     env,
                     ratingKey,
+                    container.downloads,
                     onOpen = { rootNav.navigate("vault_item/${it.ratingKey}") },
                     onPlay = { key, fromStart -> rootNav.navigate("feature/$key?fromStart=$fromStart") },
                 )
@@ -325,6 +334,7 @@ private fun MainScaffold(
     onPlayPlex: PlexPlayHandler,
     onPlayVod: VodPlayHandler,
     onPlayLive: LivePlayHandler,
+    onPlayDownload: (Download) -> Unit,
 ) {
     val navController = rememberNavController()
     val backStack by navController.currentBackStackEntryAsState()
@@ -485,6 +495,10 @@ private fun MainScaffold(
                 composable(Destination.Search.route) {
                     plex { env -> PlexSearchScreen(env, onOpen = openItem) }
                 }
+                // No Plex gate: downloads play with no server.
+                composable(Destination.Downloads.route) {
+                    DownloadsScreen(container.downloads, onPlay = onPlayDownload)
+                }
                 composable(Destination.Settings.route) {
                     SettingsScreen(
                         repository = container.settings,
@@ -499,7 +513,7 @@ private fun MainScaffold(
                 composable(PLAYER_TEST_ROUTE) { PlayerTestScreen(onPlay) }
                 composable(PLEX_ITEM_ROUTE, arguments = listOf(navArgument("ratingKey") { type = NavType.StringType })) { entry ->
                     val ratingKey = entry.str("ratingKey").orEmpty()
-                    plex { env -> PlexDetailsScreen(env, ratingKey, onOpen = openItem, onPlay = onPlayPlex) }
+                    plex { env -> PlexDetailsScreen(env, ratingKey, container.downloads, onOpen = openItem, onPlay = onPlayPlex) }
                 }
             }
         }

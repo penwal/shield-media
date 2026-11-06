@@ -10,7 +10,7 @@ The app doesn't include any content or IPTV service. You sign in with your own P
 
 ## Install
 
-1. Download `Shield Media-1.0.0.msi` from the Releases page and run it.
+1. Download `Shield Media-1.1.0.msi` from the Releases page and run it.
 2. Windows may say it "protected your PC" (the installer isn't signed). Click **More info**, then **Run anyway**.
 3. Open **Shield Media** from the Start menu. It shows a code; go to **plex.tv/link** and enter it.
 4. To add live TV, open **Live TV**, choose **Add a source** and enter your provider's details.

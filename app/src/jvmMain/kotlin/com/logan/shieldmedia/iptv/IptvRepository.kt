@@ -16,7 +16,7 @@ import java.io.InputStream
 import java.util.concurrent.TimeUnit
 
 private const val CHANNEL_REFRESH_MS = 12 * 60 * 60_000L
-private const val EPG_REFRESH_MS = 8 * 60 * 60_000L
+private const val EPG_REFRESH_MS = 6 * 60 * 60_000L
 private const val EPG_DAYS_BACK = 1L
 private const val EPG_DAYS_AHEAD = 7L
 private const val DAY_MS = 24 * 60 * 60_000L
@@ -240,6 +240,25 @@ class IptvRepository(okHttp: OkHttpClient) {
 
     suspend fun programs(playlistId: Long, epgIds: Collection<String>, from: Long, to: Long): Map<String, List<Program>> =
         withContext(Dispatchers.IO) { store.programs(playlistId, epgIds, from, to) }
+
+    /**
+     * Channels and guide entries matching [query]. Programmes that have ended only count when
+     * they can still be watched (catch-up). Locked groups stay out, as in the guide.
+     */
+    suspend fun search(playlistId: Long, query: String, now: Long = System.currentTimeMillis()): LiveSearchResults =
+        withContext(Dispatchers.IO) {
+            val locked = if (unlocked.value || !hasParentalPin) emptySet() else lockedGroups(playlistId)
+            val channels = store.searchChannels(playlistId, query, limit = 40).filter { it.group !in locked }
+            val programs = store.searchPrograms(playlistId, query, from = now - DAY_MS, limit = 80)
+                .filter { (ch, p) -> ch.group !in locked && (p.stop > now || catchupUrl(ch, p, now) != null) }
+            // What's on now on each matching channel, for the channel rows.
+            val onNow = store.programs(playlistId, channels.mapNotNull { it.epgId }, now, now + 1)
+                .mapValues { (_, list) -> list.firstOrNull { it.isAiring(now) } }
+            LiveSearchResults(
+                channels = channels.map { it to it.epgId?.let(onNow::get) },
+                programs = programs,
+            )
+        }
 
     suspend fun setFavorite(channel: Channel, favorite: Boolean) = withContext(Dispatchers.IO) {
         store.setFavorite(channel.playlistId, channel.key, favorite)

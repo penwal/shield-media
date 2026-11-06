@@ -44,6 +44,12 @@ data class Program(
     fun progress(now: Long): Float = ((now - start).toFloat() / (stop - start)).coerceIn(0f, 1f)
 }
 
+/** Live TV search: matching channels (with what's on now) and matching guide entries. */
+data class LiveSearchResults(
+    val channels: List<Pair<Channel, Program?>>,
+    val programs: List<Pair<Channel, Program>>,
+)
+
 /** Which channels a screen shows. */
 sealed interface ChannelFilter {
     data object All : ChannelFilter

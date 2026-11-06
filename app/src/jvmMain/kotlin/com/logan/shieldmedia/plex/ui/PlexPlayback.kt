@@ -15,11 +15,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import com.logan.shieldmedia.designsystem.MessageState
 import com.logan.shieldmedia.plex.PlexItem
+import com.logan.shieldmedia.plex.PlexMarker
 import com.logan.shieldmedia.player.PlaybackConfig
 import com.logan.shieldmedia.player.PlaybackReport
 import com.logan.shieldmedia.player.PlaybackSession
 import com.logan.shieldmedia.player.PlayerScreen
 import com.logan.shieldmedia.player.SkipMarker
+import com.logan.shieldmedia.player.StreamQuality
 import com.logan.shieldmedia.player.UpNext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -28,7 +30,16 @@ import kotlinx.coroutines.launch
 import java.util.UUID
 
 /** Reports run here so the final "stopped" still reaches the server after the player closes. */
-private val reportScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+internal val reportScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+/** Plex's intro/credits markers as the player's Skip prompts. */
+internal fun List<PlexMarker>.toSkipMarkers(): List<SkipMarker> = mapNotNull { m ->
+    when (m.type) {
+        "intro" -> SkipMarker("Skip Intro", m.startTimeOffset, m.endTimeOffset, isCredits = false)
+        "credits" -> SkipMarker("Skip Credits", m.startTimeOffset, m.endTimeOffset, isCredits = true)
+        else -> null
+    }
+}.sortedBy { it.startMs }
 
 internal class PlexPlaybackSession(
     private val env: PlexEnv,
@@ -38,13 +49,7 @@ internal class PlexPlaybackSession(
     private var next: PlexItem? = null
     private val sessionId = UUID.randomUUID().toString()
 
-    override val markers: List<SkipMarker> = item.markers.mapNotNull { m ->
-        when (m.type) {
-            "intro" -> SkipMarker("Skip Intro", m.startTimeOffset, m.endTimeOffset, isCredits = false)
-            "credits" -> SkipMarker("Skip Credits", m.startTimeOffset, m.endTimeOffset, isCredits = true)
-            else -> null
-        }
-    }.sortedBy { it.startMs }
+    override val markers: List<SkipMarker> = item.markers.toSkipMarkers()
 
     override fun report(state: PlaybackReport, positionMs: Long, durationMs: Long) {
         if (durationMs <= 0) return
@@ -79,6 +84,27 @@ internal class PlexPlaybackSession(
     override suspend fun fallbackUri(positionMs: Long): String? {
         Log.i("PlexPlayback", "Direct play failed for ${item.ratingKey}; asking Plex to convert from ${positionMs}ms")
         return env.library.transcodeUrl(env.server, item, positionMs, sessionId)
+    }
+
+    override val durationMs: Long? = item.duration ?: item.media.firstOrNull()?.duration
+
+    // Converted steps that would actually be smaller than the file: no point offering
+    // "1080p 20 Mbps" for a 1080p file that is 10 Mbps already.
+    override val qualities: List<StreamQuality> = run {
+        val media = item.media.firstOrNull()
+        val height = media?.height ?: Int.MAX_VALUE
+        val bitrate = media?.bitrate ?: Int.MAX_VALUE
+        val lower = StreamQuality.Converted.filter { it.height <= height + 100 && it.maxBitrateKbps!! < bitrate }
+        listOf(StreamQuality.Original) + lower.ifEmpty { StreamQuality.Converted.takeLast(2) }
+    }
+
+    override suspend fun streamUri(quality: StreamQuality, positionMs: Long): String? {
+        if (quality.isOriginal) {
+            val part = item.media.firstOrNull()?.parts?.firstOrNull() ?: return null
+            return env.library.directPlayUrl(env.server, part)
+        }
+        Log.i("PlexPlayback", "Converting ${item.ratingKey} at ${quality.label} from ${positionMs}ms")
+        return env.library.transcodeUrl(env.server, item, positionMs, sessionId, quality)
     }
 }
 

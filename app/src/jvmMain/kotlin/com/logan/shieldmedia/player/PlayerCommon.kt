@@ -80,6 +80,8 @@ data class PlaybackConfig(
     /** Sends Dolby/DTS audio to a receiver untouched (over HDMI or optical). */
     val audioPassthrough: Boolean = false,
     val showStats: Boolean = false,
+    /** NVIDIA RTX Video Super Resolution for videos smaller than the screen. */
+    val rtxUpscaling: Boolean = true,
     val userAgent: String = "ShieldMedia/1.0 (Windows)",
     /** Live TV: how much video to hold before starting. */
     val liveBufferMs: Int = 3_000,
@@ -95,6 +97,9 @@ fun PlaybackConfig.mpvOptions(live: Boolean = false): Map<String, String> = buil
         put("cache-pause-initial", "yes")
         put("cache-pause-wait", (liveBufferMs / 1000.0).toString())
         put("stream-lavf-o", "reconnect=1,reconnect_streamed=1,reconnect_delay_max=5")
+        // Channels often carry closed captions flagged to show; start with them off (the
+        // audio & subtitles menu turns them on).
+        put("sid", "no")
     }
 }
 

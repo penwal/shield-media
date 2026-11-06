@@ -1,5 +1,6 @@
 package com.logan.shieldmedia.plex
 
+import com.logan.shieldmedia.player.StreamQuality
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 
@@ -139,10 +140,11 @@ class PlexLibrary(private val session: PlexSession) {
     }
 
     /**
-     * Last resort when the original file can't play here: ask Plex to convert it to HLS.
-     * Direct stream (remux, original video/audio when possible) is tried before a full transcode.
+     * Asks Plex to convert the item to HLS: as a last resort when the original file can't play
+     * here (no [quality]: best quality), or capped at [quality]'s bitrate and size. Direct stream
+     * (original video/audio when they fit) is preferred over a full transcode.
      */
-    fun transcodeUrl(server: ActiveServer, item: PlexItem, offsetMs: Long, sessionId: String): String {
+    fun transcodeUrl(server: ActiveServer, item: PlexItem, offsetMs: Long, sessionId: String, quality: StreamQuality? = null): String {
         val query = mutableListOf<Pair<String, Any>>(
             "path" to "/library/metadata/${item.ratingKey}",
             "mediaIndex" to 0,
@@ -154,8 +156,8 @@ class PlexLibrary(private val session: PlexSession) {
             "directStream" to 1,
             "directStreamAudio" to 1,
             "videoQuality" to 100,
-            "maxVideoBitrate" to 40_000,
-            "videoResolution" to "3840x2160",
+            "maxVideoBitrate" to (quality?.maxBitrateKbps ?: 40_000),
+            "videoResolution" to (quality?.let { "${it.width}x${it.height}" } ?: "3840x2160"),
             "subtitles" to "auto",
             "session" to sessionId,
             "X-Plex-Session-Identifier" to sessionId,
@@ -164,6 +166,10 @@ class PlexLibrary(private val session: PlexSession) {
         http.identityQuery(session.clientInfo).forEach { (k, v) -> query += k to v }
         return server.url("/video/:/transcode/universal/start.m3u8", *query.toTypedArray()).toString()
     }
+
+    /** The original file as a download (the server must allow downloads for this account). */
+    fun downloadUrl(server: ActiveServer, partKey: String): String =
+        server.url(partKey, "download" to 1, "X-Plex-Token" to server.token).toString()
 
     /** Direct-play URL for a media part: the original file, untouched. */
     fun directPlayUrl(server: ActiveServer, part: PlexPart): String =

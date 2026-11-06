@@ -82,6 +82,10 @@ private const val UP_NEXT_SECONDS = 10
 private const val SEEK_BACK_MS = 10_000L
 private const val SEEK_FORWARD_MS = 30_000L
 private const val MAX_NETWORK_RETRIES = 6
+/** Seconds of waiting for data, within any minute of playback, before stepping quality down. */
+private const val STALL_SECONDS_PER_MINUTE = 8
+/** A freshly started stream fills its buffer before stalls count against it. */
+private const val STALL_GRACE_MS = 20_000L
 private val AUDIO_DELAY_STEPS = listOf(-300, -200, -100, -50, 0, 50, 100, 200, 300)
 
 /** What the player shows and does for one title (Plex supplies a [session]). */
@@ -100,7 +104,7 @@ fun PlayerScreen(
     /** Start with the controls hidden, full screen, like a cinema. */
     theater: Boolean = false,
 ) {
-    val player = remember { MpvPlayer(config.mpvOptions()) }
+    val player = remember { MpvPlayer(config.mpvOptions(), rtxUpscale = config.rtxUpscaling) }
     val scope = rememberCoroutineScope()
     val window = LocalWindowControls.current
 
@@ -133,17 +137,68 @@ fun PlayerScreen(
     var upNextCountdown by remember { mutableIntStateOf(UP_NEXT_SECONDS) }
     var networkRetries by remember { mutableIntStateOf(0) }
     var currentUri by remember { mutableStateOf(uri) }
+    var quality by remember { mutableStateOf(StreamQuality.Original) }
+    var notice by remember { mutableStateOf<String?>(null) }
+    var stallGraceUntil by remember { mutableLongStateOf(System.currentTimeMillis() + STALL_GRACE_MS) }
 
-    fun fileDuration() = duration + timelineOffsetMs
+    // A converted stream started part-way in still reports the whole film's length, so the
+    // item's own length (from the session) is used for it.
+    fun fileDuration() = if (timelineOffsetMs > 0) session?.durationMs?.takeIf { it > 0 } ?: (duration + timelineOffsetMs) else duration
     fun filePosition() = player.position.value + timelineOffsetMs
     fun showOsd() {
         osdVisible = true
         lastInteraction = System.nanoTime()
     }
+    /** A converted stream (a quality step, or the fallback) starting at [atMs] in the file. */
+    suspend fun convertedUri(atMs: Long): String? =
+        if (quality.isOriginal) session?.fallbackUri(atMs) else session?.streamUri(quality, atMs)
+
+    /**
+     * Seeks to [fileMs] on the file's timeline. A converted stream only covers from where it was
+     * started, so going back before that asks the server to start it again from there.
+     */
+    fun seekToFile(fileMs: Long) {
+        val target = fileMs.coerceAtLeast(0)
+        if (target >= timelineOffsetMs) {
+            player.seekTo(target - timelineOffsetMs)
+            return
+        }
+        scope.launch {
+            val restarted = convertedUri(target) ?: return@launch
+            timelineOffsetMs = target
+            currentUri = restarted
+            stallGraceUntil = System.currentTimeMillis() + STALL_GRACE_MS
+            player.load(restarted)
+        }
+    }
+
     fun seekBy(deltaMs: Long) {
-        val max = duration.takeIf { it > 0 } ?: Long.MAX_VALUE
-        player.seekTo((player.position.value + deltaMs).coerceIn(0, max))
+        val max = fileDuration().takeIf { it > 0 } ?: Long.MAX_VALUE
+        seekToFile((filePosition() + deltaMs).coerceAtMost(max))
         showOsd()
+    }
+
+    /** Plays on at [q] from the current spot: the original file, or converted by the server. */
+    fun switchQuality(q: StreamQuality, automatic: Boolean) {
+        val s = session ?: return
+        val resumeAt = if (loaded) filePosition() else startPositionMs
+        scope.launch {
+            val next = s.streamUri(q, resumeAt) ?: return@launch
+            quality = q
+            error = null
+            currentUri = next
+            stallGraceUntil = System.currentTimeMillis() + STALL_GRACE_MS
+            if (q.isOriginal) {
+                timelineOffsetMs = 0
+                label = sourceLabel
+                player.load(next, resumeAt)
+            } else {
+                timelineOffsetMs = resumeAt
+                label = "Converted by Plex · ${q.label}"
+                player.load(next)
+            }
+            if (automatic) notice = "Switched to ${q.label} to stop buffering"
+        }
     }
 
     /** Original file failed here: ask the session for a converted stream once. */
@@ -160,6 +215,7 @@ fun PlayerScreen(
             }
             error = null
             timelineOffsetMs = resumeAt
+            stallGraceUntil = System.currentTimeMillis() + STALL_GRACE_MS
             label = "Transcoding · converted by Plex"
             currentUri = fallback
             player.load(fallback)
@@ -219,6 +275,31 @@ fun PlayerScreen(
         }
     }
 
+    // Keeps buffering: step down one quality at a time (always starting from the original).
+    LaunchedEffect(player, session) {
+        val steps = session?.qualities.orEmpty()
+        if (steps.size < 2) return@LaunchedEffect
+        val stalls = ArrayDeque<Long>()
+        while (true) {
+            delay(1_000)
+            val now = System.currentTimeMillis()
+            val stalled = player.loaded.value && !player.paused.value && player.getProperty("paused-for-cache") == "yes"
+            if (stalled && now > stallGraceUntil) stalls.addLast(now)
+            while (stalls.isNotEmpty() && stalls.first() < now - 60_000) stalls.removeFirst()
+            if (stalls.size >= STALL_SECONDS_PER_MINUTE) {
+                stalls.clear()
+                val lower = steps.getOrNull(steps.indexOf(quality) + 1) ?: continue
+                switchQuality(lower, automatic = true)
+            }
+        }
+    }
+    LaunchedEffect(notice) {
+        if (notice != null) {
+            delay(6_000)
+            notice = null
+        }
+    }
+
     LaunchedEffect(subtitleSize) { player.setProperty("sub-scale", subtitleSize.scale.toString()) }
     LaunchedEffect(audioDelayMs) { player.setProperty("audio-delay", (-audioDelayMs / 1000.0).toString()) }
     LaunchedEffect(zoomFill) { player.setProperty("panscan", if (zoomFill) "1.0" else "0.0") }
@@ -229,7 +310,7 @@ fun PlayerScreen(
 
     // Skip Intro / Skip Credits: whichever marker the playhead is inside.
     val filePos = position + timelineOffsetMs
-    val fileDur = duration + timelineOffsetMs
+    val fileDur = fileDuration()
     val activeMarker = session?.markers?.firstOrNull { filePos in it.startMs until it.endMs }
     val creditsStart = session?.markers?.firstOrNull { it.isCredits }?.startMs
     // Up Next shows at the credits, or 30 s from the end when the server found no credits.
@@ -291,7 +372,7 @@ fun PlayerScreen(
             Key.DirectionDown -> { volume = (volume - 5).coerceAtLeast(0); showOsd() }
             Key.M -> { muted = !muted; showOsd() }
             Key.F -> window.toggleFullscreen()
-            Key.S -> activeMarker?.let { player.seekTo(it.endMs - timelineOffsetMs) } ?: return false
+            Key.S -> activeMarker?.let { seekToFile(it.endMs) } ?: return false
             Key.N -> if (showUpNext) session?.playUpNext() else return false
             Key.I -> statsVisible = !statsVisible
             else -> return false
@@ -323,20 +404,37 @@ fun PlayerScreen(
         ) {
             if ((buffering || !loaded) && error == null) Spinner(Modifier.align(Alignment.Center))
 
+            AnimatedVisibility(
+                visible = notice != null,
+                enter = fadeIn(tween(200)),
+                exit = fadeOut(tween(400)),
+                modifier = Modifier.align(Alignment.TopCenter).padding(top = 110.dp),
+            ) {
+                Text(
+                    notice.orEmpty(),
+                    style = MaterialTheme.typography.titleSmall,
+                    color = Color.White,
+                    modifier = Modifier
+                        .background(Color.Black.copy(alpha = 0.72f), RoundedCornerShape(50))
+                        .padding(horizontal = 20.dp, vertical = 10.dp),
+                )
+            }
+
             AnimatedVisibility(osdVisible && error == null, enter = fadeIn(tween(200)), exit = fadeOut(tween(300))) {
                 Osd(
                     title = title,
                     sourceLabel = label,
                     paused = paused,
-                    position = position,
-                    duration = duration,
-                    buffered = buffered,
+                    // The file's own timeline, so a converted stream still shows the whole film.
+                    position = position + timelineOffsetMs,
+                    duration = fileDuration(),
+                    buffered = buffered + timelineOffsetMs,
                     volume = volume,
                     muted = muted,
                     fullscreen = window.isFullscreen,
                     onBack = onExit,
                     onTogglePlay = { player.togglePause() },
-                    onSeek = { player.seekTo(it) },
+                    onSeek = { seekToFile(it) },
                     onSeekBack = { seekBy(-SEEK_BACK_MS) },
                     onSeekForward = { seekBy(SEEK_FORWARD_MS) },
                     onVolume = { volume = it; muted = false },
@@ -377,8 +475,23 @@ fun PlayerScreen(
                     }
                     TrackPanel.Settings -> buildList {
                         add(PanelRow.Header("Quality"))
-                        // Always the untouched original file; transcoding is only ever a fallback.
-                        add(PanelRow.Option(if (triedFallback) "Converted by Plex" else "Original", label ?: "Plays the stream as-is", true) {})
+                        val steps = session?.qualities.orEmpty()
+                        if (steps.isEmpty()) {
+                            add(PanelRow.Option(if (triedFallback) "Converted by Plex" else "Original", label ?: "Plays the stream as-is", true) {})
+                        } else {
+                            // Starts on the original; steps down by itself if the stream keeps buffering.
+                            steps.forEach { q ->
+                                val detail = when {
+                                    q.isOriginal && triedFallback && quality.isOriginal -> "Converted, as the file can't play here"
+                                    q.isOriginal -> "The untouched file"
+                                    else -> "Converted by Plex"
+                                }
+                                add(PanelRow.Option(q.label, detail, q == quality) {
+                                    panel = null
+                                    if (q != quality) switchQuality(q, automatic = false)
+                                })
+                            }
+                        }
                         add(PanelRow.Header("Audio delay"))
                         AUDIO_DELAY_STEPS.forEach { ms ->
                             add(PanelRow.Option(if (ms == 0) "Off" else "%+d ms".format(ms), null, audioDelayMs == ms) { audioDelayMs = ms })
@@ -420,7 +533,7 @@ fun PlayerScreen(
                 exit = fadeOut(tween(150)),
                 modifier = promptModifier,
             ) {
-                SkipPrompt(activeMarker?.label ?: "") { activeMarker?.let { player.seekTo(it.endMs - timelineOffsetMs) } }
+                SkipPrompt(activeMarker?.label ?: "") { activeMarker?.let { seekToFile(it.endMs) } }
             }
 
             error?.let { ErrorOverlay(it, onExit, Modifier.align(Alignment.Center)) }
@@ -596,6 +709,9 @@ internal fun mpvStats(player: MpvPlayer): PlaybackStats {
             "Video" to listOfNotNull(codecName(p("video-codec-name") ?: p("video-format")), w?.let { "${it}×$h" }, p("container-fps")?.toDoubleOrNull()?.let { "%.3f fps".format(it) }).joinToString(" · "),
             (if (dv) "Dolby Vision" else range)?.let { "Range" to it },
             "Decoder" to (p("hwdec-current")?.takeIf { it != "no" }?.let { "Hardware ($it)" } ?: "Software"),
+            player.upscaleFactor.takeIf { it > 1.0 }?.let { f ->
+                "Upscaling" to listOfNotNull("NVIDIA RTX ×%.2f".format(f), p("video-out-params/w")?.let { "${it}×${p("video-out-params/h")}" }).joinToString(" · ")
+            },
             "Output" to listOfNotNull(p("current-vo"), p("display-fps")?.toDoubleOrNull()?.let { "%.2f Hz".format(it) }).joinToString(" · "),
             "Audio" to listOfNotNull(codecName(p("audio-codec-name")), p("audio-params/channel-count")?.toIntOrNull()?.let(::channelsLabel), p("audio-params/samplerate")?.let { "$it Hz" }).joinToString(" · "),
             p("audio-out-params/format")?.let { "Audio out" to it },

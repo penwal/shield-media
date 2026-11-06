@@ -26,7 +26,9 @@ import androidx.compose.ui.input.pointer.onPointerEvent
 import com.logan.shieldmedia.designsystem.LocalBackDispatcher
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogModalityType
 import androidx.compose.ui.window.DialogWindow
+import androidx.compose.ui.window.WindowDecoration
 import androidx.compose.ui.window.WindowPosition
 import androidx.compose.ui.window.rememberDialogState
 import com.sun.jna.Native
@@ -86,49 +88,70 @@ fun VideoOverlay(
 ) {
     val main = LocalMainWindow.current ?: return
     val back = LocalBackDispatcher.current
-    var bounds by remember { mutableStateOf(main.contentBoundsOnScreen()) }
     var mainVisible by remember { mutableStateOf(main.state != JFrame.ICONIFIED) }
-    DisposableEffect(main) {
-        val follow = object : ComponentAdapter() {
-            override fun componentMoved(e: ComponentEvent) { bounds = main.contentBoundsOnScreen() }
-            override fun componentResized(e: ComponentEvent) { bounds = main.contentBoundsOnScreen() }
-        }
-        val states = object : WindowAdapter() {
-            override fun windowStateChanged(e: WindowEvent) {
-                mainVisible = main.state != JFrame.ICONIFIED
-                bounds = main.contentBoundsOnScreen()
-            }
-        }
-        main.addComponentListener(follow)
-        main.contentPane.addComponentListener(follow)
-        main.addWindowStateListener(states)
-        onDispose {
-            main.removeComponentListener(follow)
-            main.contentPane.removeComponentListener(follow)
-            main.removeWindowStateListener(states)
-        }
-    }
 
-    // Window positions and sizes are in AWT's scaled units, which are Compose's dp.
-    val state = rememberDialogState()
-    state.position = WindowPosition(bounds.x.dp, bounds.y.dp)
-    state.size = DpSize(bounds.width.dp, bounds.height.dp)
+    // Window positions and sizes are in AWT's scaled units, which are Compose's dp. This only
+    // places the window when it opens; after that it follows the main window by itself (below).
+    val start = remember { main.contentBoundsOnScreen() }
+    val state = rememberDialogState(
+        position = WindowPosition(start.x.dp, start.y.dp),
+        size = DpSize(start.width.dp, start.height.dp),
+    )
     DialogWindow(
         onCloseRequest = {},
         state = state,
         visible = mainVisible,
         title = "",
-        undecorated = true,
+        decoration = WindowDecoration.Undecorated(),
         transparent = true,
         resizable = false,
+        // Not modal: a modal dialog disables the main window, which then can't be dragged,
+        // snapped or resized properly while a video is up.
+        modalityType = DialogModalityType.Modeless,
         onPreviewKeyEvent = onPreviewKeyEvent,
         onKeyEvent = { e ->
             onKeyEvent(e) || (e.type == KeyEventType.KeyDown && e.key == Key.Escape && back.dispatch())
         },
     ) {
-        DisposableEffect(bounds) {
-            window.toFront()
-            onDispose { }
+        // Keys go to whichever window has focus, so the controls take it back whenever the main
+        // window gets it (a click on its title bar, Alt+Tab). Never while a mouse button is down:
+        // activating another window mid-drag cancels Windows' move/resize (and Snap), leaving
+        // the window's content laid out at a size the window no longer has.
+        DisposableEffect(window) {
+            val overlay = window
+            overlay.toFront()
+            val handBack = javax.swing.Timer(50) { e ->
+                if (!mouseButtonDown()) {
+                    (e.source as javax.swing.Timer).stop()
+                    if (main.isFocused) overlay.toFront()
+                }
+            }
+            val focus = object : WindowAdapter() {
+                override fun windowGainedFocus(e: WindowEvent) = handBack.restart()
+            }
+            // Moved straight from AWT's events, not through [state]: a window resized from inside
+            // a Compose frame keeps its content laid out at the old size.
+            val follow = object : ComponentAdapter() {
+                override fun componentMoved(e: ComponentEvent) { overlay.bounds = main.contentBoundsOnScreen() }
+                override fun componentResized(e: ComponentEvent) { overlay.bounds = main.contentBoundsOnScreen() }
+            }
+            val states = object : WindowAdapter() {
+                override fun windowStateChanged(e: WindowEvent) {
+                    mainVisible = main.state != JFrame.ICONIFIED
+                    overlay.bounds = main.contentBoundsOnScreen()
+                }
+            }
+            main.addWindowFocusListener(focus)
+            main.addComponentListener(follow)
+            main.contentPane.addComponentListener(follow)
+            main.addWindowStateListener(states)
+            onDispose {
+                handBack.stop()
+                main.removeWindowFocusListener(focus)
+                main.removeComponentListener(follow)
+                main.contentPane.removeComponentListener(follow)
+                main.removeWindowStateListener(states)
+            }
         }
         // A near-invisible fill so the whole area takes the mouse (fully clear pixels click through).
         Box(
@@ -146,6 +169,12 @@ private fun JFrame.contentBoundsOnScreen(): Rectangle =
     if (!contentPane.isShowing) bounds else Rectangle(contentPane.locationOnScreen, contentPane.size)
 
 internal fun Window.isMinimized() = this is JFrame && state == JFrame.ICONIFIED
+
+private fun mouseButtonDown(): Boolean {
+    val user32 = com.sun.jna.platform.win32.User32.INSTANCE
+    // VK_LBUTTON, VK_RBUTTON, VK_MBUTTON; the high bit means "held down now".
+    return intArrayOf(0x01, 0x02, 0x04).any { user32.GetAsyncKeyState(it).toInt() and 0x8000 != 0 }
+}
 
 /** Draws a [MpvOutput.Frames] player's picture, cropped to fill like [ContentScale.Crop]. */
 @Composable

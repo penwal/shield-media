@@ -1,5 +1,6 @@
 package com.logan.shieldmedia
 
+import com.logan.shieldmedia.downloads.DownloadManager
 import com.logan.shieldmedia.iptv.IptvRepository
 import com.logan.shieldmedia.iptv.IptvVodRepository
 import com.logan.shieldmedia.plex.PlexLibrary
@@ -17,6 +18,7 @@ class AppContainer {
     val settings = SettingsRepository()
     val plexSession = PlexSession(okHttp)
     val plexLibrary = PlexLibrary(plexSession)
+    val downloads = DownloadManager(okHttp, plexSession, plexLibrary)
     val iptv = IptvRepository(okHttp)
     val iptvVod = IptvVodRepository(iptv)
 }

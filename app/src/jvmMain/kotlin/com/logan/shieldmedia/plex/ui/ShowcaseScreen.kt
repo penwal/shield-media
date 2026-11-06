@@ -187,7 +187,7 @@ fun PlexShowcaseScreen(env: PlexEnv, sectionKey: String, title: String, onOpen: 
                             Spacer(Modifier.height(30.dp))
                             Hints()
                         }
-                        Deck(env, items, vm.index, Modifier.fillMaxHeight().width(420.dp))
+                        Deck(env, items, vm.index, Modifier.fillMaxHeight().width(560.dp))
                     }
                     TickBar(vm.index, items.size, items.getOrNull(vm.index + 1)?.title)
                 }
@@ -392,10 +392,11 @@ private fun Deck(env: PlexEnv, items: List<PlexItem>, index: Int, modifier: Modi
             label = "poster",
         ) { i ->
             val item = items.getOrNull(i) ?: return@AnimatedContent
+            // Sized from the height available, so it stays big on large screens and still fits small windows.
             Box(
                 Modifier
-                    .width(250.dp)
-                    .aspectRatio(2f / 3f)
+                    .fillMaxHeight(0.78f)
+                    .aspectRatio(2f / 3f, matchHeightConstraintsFirst = true)
                     .shadow(40.dp, RoundedCornerShape(12.dp), ambientColor = Ice, spotColor = Ice)
                     .clip(RoundedCornerShape(12.dp))
                     .border(1.dp, Ice.copy(alpha = 0.6f), RoundedCornerShape(12.dp)),

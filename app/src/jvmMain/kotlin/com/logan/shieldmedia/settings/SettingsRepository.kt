@@ -11,6 +11,8 @@ data class PlayerSettings(
     /** Sends Dolby/DTS audio to a receiver untouched instead of decoding it on the PC. */
     val audioPassthrough: Boolean = false,
     val showStatsOverlay: Boolean = false,
+    /** Upscales videos smaller than the screen with NVIDIA RTX Video Super Resolution. */
+    val rtxUpscaling: Boolean = true,
     val liveBuffer: LiveBuffer = LiveBuffer.Balanced,
     val uiSize: UiSize = UiSize.Standard,
 )
@@ -34,6 +36,7 @@ class SettingsRepository {
     private object Keys {
         val AudioPassthrough = booleanPreferencesKey("audio_passthrough")
         val StatsOverlay = booleanPreferencesKey("stats_overlay")
+        val RtxUpscaling = booleanPreferencesKey("rtx_upscaling")
         val LiveBufferKey = intPreferencesKey("live_buffer")
         val UiSizeKey = intPreferencesKey("ui_size")
     }
@@ -42,6 +45,7 @@ class SettingsRepository {
         PlayerSettings(
             audioPassthrough = p[Keys.AudioPassthrough] ?: false,
             showStatsOverlay = p[Keys.StatsOverlay] ?: false,
+            rtxUpscaling = p[Keys.RtxUpscaling] ?: true,
             liveBuffer = LiveBuffer.entries.getOrNull(p[Keys.LiveBufferKey] ?: -1) ?: LiveBuffer.Balanced,
             uiSize = UiSize.entries.getOrNull(p[Keys.UiSizeKey] ?: -1) ?: UiSize.Standard,
         )
@@ -61,5 +65,9 @@ class SettingsRepository {
 
     suspend fun setShowStatsOverlay(value: Boolean) {
         store.edit { it[Keys.StatsOverlay] = value }
+    }
+
+    suspend fun setRtxUpscaling(value: Boolean) {
+        store.edit { it[Keys.RtxUpscaling] = value }
     }
 }

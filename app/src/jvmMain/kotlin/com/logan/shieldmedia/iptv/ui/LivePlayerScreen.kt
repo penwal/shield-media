@@ -83,6 +83,9 @@ import com.logan.shieldmedia.player.OsdButton
 import com.logan.shieldmedia.player.OsdVectorButton
 import com.logan.shieldmedia.player.PanelRow
 import com.logan.shieldmedia.player.PlaybackConfig
+import com.logan.shieldmedia.player.PlaybackStats
+import com.logan.shieldmedia.player.StatsOverlay
+import com.logan.shieldmedia.player.mpvStats
 import com.logan.shieldmedia.player.Spinner
 import com.logan.shieldmedia.player.VolumeControl
 import com.logan.shieldmedia.player.audioOptions
@@ -122,7 +125,7 @@ fun LivePlayerScreen(
     config: PlaybackConfig,
     onExit: () -> Unit,
 ) {
-    val player = remember { MpvPlayer(config.mpvOptions(live = true)) }
+    val player = remember { MpvPlayer(config.mpvOptions(live = true), rtxUpscale = config.rtxUpscaling) }
     val window = LocalWindowControls.current
     var channels by remember { mutableStateOf<List<Channel>>(emptyList()) }
     var index by remember { mutableIntStateOf(-1) }
@@ -138,6 +141,8 @@ fun LivePlayerScreen(
     var controlsVisible by remember { mutableStateOf(true) }
     var numberEntry by remember { mutableStateOf("") }
     var overlay by remember { mutableStateOf(LiveOverlay.None) }
+    var statsVisible by remember { mutableStateOf(config.showStats) }
+    var statsSnapshot by remember { mutableStateOf<PlaybackStats?>(null) }
     var audioDelayMs by remember { mutableIntStateOf(0) }
     var volume by remember { mutableIntStateOf(100) }
     var muted by remember { mutableStateOf(false) }
@@ -254,7 +259,8 @@ fun LivePlayerScreen(
             event.key == Key.PageDown || event.key == Key.ChannelDown -> tune(index - 1)
             event.key == Key.Backspace || event.key == Key.LastChannel -> if (lastIndex >= 0) tune(lastIndex)
             event.key == Key.Enter || event.key == Key.NumPadEnter -> overlay = LiveOverlay.Channels
-            event.key == Key.DirectionLeft || event.key == Key.DirectionRight || event.key == Key.I -> showControls()
+            event.key == Key.DirectionLeft || event.key == Key.DirectionRight -> showControls()
+            event.key == Key.I -> statsVisible = !statsVisible
             event.key == Key.F -> window.toggleFullscreen()
             event.key == Key.M -> { muted = !muted; showControls() }
             ch == '+' || ch == '=' -> { volume = (volume + 5).coerceAtMost(100); muted = false; showControls() }
@@ -262,6 +268,14 @@ fun LivePlayerScreen(
             else -> return false
         }
         return true
+    }
+
+    LaunchedEffect(statsVisible) {
+        while (statsVisible) {
+            val snap = mpvStats(player)
+            statsSnapshot = channels.getOrNull(index)?.let { PlaybackStats(listOf("Channel" to "${it.number}  ${it.name}") + snap.lines) } ?: snap
+            delay(1_000)
+        }
     }
 
     Box(Modifier.fillMaxSize().background(Color.Black)) {
@@ -325,8 +339,14 @@ fun LivePlayerScreen(
                     VolumeControl(volume, muted, onVolume = { volume = it; muted = false }, onToggleMute = { muted = !muted })
                     OsdVectorButton(Icons.AutoMirrored.Filled.List, "Channels", { overlay = LiveOverlay.Channels })
                     OsdButton(ShieldIcons.Subtitles, "Audio and subtitles", { overlay = LiveOverlay.Options })
+                    OsdButton(ShieldIcons.Info, "Stream info", { statsVisible = !statsVisible })
                     OsdVectorButton(if (window.isFullscreen) Icons.Filled.FullscreenExit else Icons.Filled.Fullscreen, "Full screen", { window.toggleFullscreen() })
                 }
+            }
+
+            val snapshot = statsSnapshot
+            if (statsVisible && snapshot != null && overlay == LiveOverlay.None) {
+                StatsOverlay(snapshot, Modifier.align(Alignment.TopEnd).padding(top = 96.dp, end = 32.dp))
             }
 
             AnimatedVisibility(

@@ -54,6 +54,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isCtrlPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
@@ -126,6 +127,7 @@ private fun Guide(vm: GuideViewModel, channels: List<Channel>, onPlay: LivePlayH
     var gridFocused by remember { mutableStateOf(false) }
     var groupPanel by remember { mutableStateOf(false) }
     var programMenu by remember { mutableStateOf(false) }
+    var searchOpen by remember { mutableStateOf(false) }
     var pinPrompt by remember { mutableStateOf<PinPrompt?>(null) }
     var pinError by remember { mutableStateOf<String?>(null) }
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
@@ -167,7 +169,24 @@ private fun Guide(vm: GuideViewModel, channels: List<Channel>, onPlay: LivePlayH
         }
     }
 
-    Box(Modifier.fillMaxSize()) {
+    fun closeSearch() {
+        searchOpen = false
+        vm.clearSearch()
+    }
+
+    Box(
+        Modifier.fillMaxSize().onPreviewKeyEvent { event ->
+            // Ctrl+F searches, from anywhere in the guide.
+            if (event.type == KeyEventType.KeyDown && event.isCtrlPressed && event.key == Key.F && pinPrompt == null) {
+                groupPanel = false
+                programMenu = false
+                searchOpen = true
+                true
+            } else {
+                false
+            }
+        },
+    ) {
         Column(Modifier.fillMaxSize()) {
             GuideHeader(vm, now)
             Row(
@@ -186,6 +205,13 @@ private fun Guide(vm: GuideViewModel, channels: List<Channel>, onPlay: LivePlayH
                 TimeButton(Icons.Filled.ChevronLeft, "Earlier") { vm.shiftWindow(forward = false) }
                 ShieldChip(selected = false, onClick = { vm.jumpToNow() }) { Text("Now") }
                 TimeButton(Icons.Filled.ChevronRight, "Later") { vm.shiftWindow(forward = true) }
+                Spacer(Modifier.width(8.dp))
+                ShieldChip(selected = false, onClick = { searchOpen = true }) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        ShieldIcon(ShieldIcons.Search, contentDescription = null, size = 16.dp)
+                        Text("Search")
+                    }
+                }
             }
             BoxWithConstraints(
                 Modifier
@@ -362,10 +388,26 @@ private fun Guide(vm: GuideViewModel, channels: List<Channel>, onPlay: LivePlayH
             }
         }
 
+        if (searchOpen) {
+            LiveSearch(
+                vm = vm,
+                now = now,
+                onPlay = { ch, filter ->
+                    closeSearch()
+                    onPlay(ch, filter)
+                },
+                onPlayArchive = { uri, title ->
+                    closeSearch()
+                    onPlayArchive(uri, title)
+                },
+            )
+        }
+
+        BackHandler(enabled = searchOpen) { closeSearch() }
         BackHandler(enabled = groupPanel && pinPrompt == null) { groupPanel = false }
         BackHandler(enabled = programMenu) { programMenu = false }
-        LaunchedEffect(groupPanel, programMenu, pinPrompt) {
-            if (!groupPanel && !programMenu && pinPrompt == null) {
+        LaunchedEffect(groupPanel, programMenu, pinPrompt, searchOpen) {
+            if (!groupPanel && !programMenu && pinPrompt == null && !searchOpen) {
                 // Wait out the panel's exit animation; while it is still composed it holds focus,
                 // and a request made earlier is lost when it leaves (focus would drop to the menu).
                 delay(Motion.EXIT_MS + 120L)

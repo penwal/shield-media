@@ -44,6 +44,7 @@ internal class IptvStore(file: File = File(AppDirs.data, "iptv.db")) {
         )
         s.execute("CREATE INDEX IF NOT EXISTS channels_order ON channels(playlist_id, sort_index)")
         s.execute("CREATE INDEX IF NOT EXISTS channels_group ON channels(playlist_id, group_name, sort_index)")
+        s.execute("CREATE INDEX IF NOT EXISTS channels_epg ON channels(playlist_id, epg_id)")
         s.execute(
             """CREATE TABLE IF NOT EXISTS favorites (playlist_id INTEGER NOT NULL, channel_key TEXT NOT NULL,
                 PRIMARY KEY (playlist_id, channel_key))""",
@@ -149,22 +150,53 @@ internal class IptvStore(file: File = File(AppDirs.data, "iptv.db")) {
                LEFT JOIN favorites f ON f.playlist_id = c.playlist_id AND f.channel_key = c.channel_key
                WHERE $where ORDER BY c.sort_index""",
             *args,
-        ) { c ->
-            Channel(
-                id = c.getLong("id"),
-                playlistId = c.getLong("playlist_id"),
-                key = c.getString("channel_key"),
-                number = c.getInt("number"),
-                name = c.getString("name"),
-                logo = c.getString("logo"),
-                group = c.getString("group_name"),
-                streamUrl = c.getString("stream_url"),
-                epgId = c.getString("epg_id"),
-                catchupDays = c.getInt("catchup_days"),
-                favorite = c.getInt("fav") == 1,
-            )
-        }
+        ) { it.toChannel() }
     }
+
+    /** Channels whose name contains [query] (names that start with it first), or whose number is it. */
+    fun searchChannels(playlistId: Long, query: String, limit: Int): List<Channel> = read(
+        """SELECT c.*, f.channel_key IS NOT NULL AS fav FROM channels c
+           LEFT JOIN favorites f ON f.playlist_id = c.playlist_id AND f.channel_key = c.channel_key
+           WHERE c.playlist_id = ? AND (c.name LIKE ? ESCAPE '!' OR c.number = ?)
+           ORDER BY c.number = ? DESC, c.name LIKE ? ESCAPE '!' DESC, c.sort_index
+           LIMIT ?""",
+        playlistId, query.containsPattern(), query.toLongOrNull() ?: -1L, query.toLongOrNull() ?: -1L, query.startsWithPattern(), limit,
+    ) { it.toChannel() }
+
+    /**
+     * Programmes ending after [from] whose title contains [query], then those whose description
+     * does, soonest first. Each comes with the channel that carries it (the first in playlist
+     * order, when several channels share one guide).
+     */
+    fun searchPrograms(playlistId: Long, query: String, from: Long, limit: Int): List<Pair<Channel, Program>> {
+        val pattern = query.containsPattern()
+        return read(
+            """SELECT c.*, f.channel_key IS NOT NULL AS fav, p.epg_id AS p_epg, p.start, p.stop, p.title, p.description
+               FROM programs p
+               JOIN channels c ON c.playlist_id = p.playlist_id AND c.epg_id = p.epg_id
+               LEFT JOIN favorites f ON f.playlist_id = c.playlist_id AND f.channel_key = c.channel_key
+               WHERE p.playlist_id = ? AND p.stop > ? AND (p.title LIKE ? ESCAPE '!' OR p.description LIKE ? ESCAPE '!')
+               ORDER BY p.title LIKE ? ESCAPE '!' DESC, p.start, c.sort_index
+               LIMIT ?""",
+            playlistId, from, pattern, pattern, pattern, limit * 3,
+        ) { c ->
+            c.toChannel() to Program(c.getString("p_epg"), c.getLong("start"), c.getLong("stop"), c.getString("title"), c.getString("description"))
+        }.distinctBy { (_, p) -> p.epgId to p.start }.take(limit)
+    }
+
+    private fun ResultSet.toChannel() = Channel(
+        id = getLong("id"),
+        playlistId = getLong("playlist_id"),
+        key = getString("channel_key"),
+        number = getInt("number"),
+        name = getString("name"),
+        logo = getString("logo"),
+        group = getString("group_name"),
+        streamUrl = getString("stream_url"),
+        epgId = getString("epg_id"),
+        catchupDays = getInt("catchup_days"),
+        favorite = getInt("fav") == 1,
+    )
 
     /** Groups in playlist order (the order of each group's first channel). */
     fun groups(playlistId: Long): List<String> = read(
@@ -280,6 +312,11 @@ private fun PreparedStatement.bind(args: Array<out Any?>) {
         }
     }
 }
+
+/** LIKE patterns for user text (with ESCAPE '!'): %, _ and ! match themselves. */
+private fun String.likeEscaped() = replace("!", "!!").replace("%", "!%").replace("_", "!_")
+private fun String.containsPattern() = "%${likeEscaped()}%"
+private fun String.startsWithPattern() = "${likeEscaped()}%"
 
 internal fun String.normalizedName(): String =
     lowercase().replace(Regex("""\b(hd|fhd|uhd|4k|sd)\b"""), "").replace(Regex("[^a-z0-9]"), "")

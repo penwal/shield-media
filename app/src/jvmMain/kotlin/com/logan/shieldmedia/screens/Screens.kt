@@ -212,6 +212,11 @@ fun SettingsScreen(
                     }
                 }
                 item {
+                    SettingRow("NVIDIA RTX upscaling (sharpens videos smaller than your screen)", settings.rtxUpscaling) {
+                        scope.launch { repository.setRtxUpscaling(it) }
+                    }
+                }
+                item {
                     SettingRow("Show playback stats overlay", settings.showStatsOverlay) {
                         scope.launch { repository.setShowStatsOverlay(it) }
                     }
@@ -222,7 +227,7 @@ fun SettingsScreen(
                     ShieldListItem(
                         selected = false,
                         onClick = {},
-                        headlineContent = { Text("Shield Media for Windows 1.0.0") },
+                        headlineContent = { Text("Shield Media for Windows 1.1.0") },
                         supportingContent = { Text("Shortcuts while watching: Space play/pause, ← → skip, ↑ ↓ volume, F full screen, M mute, S skip intro, Esc back") },
                     )
                 }
