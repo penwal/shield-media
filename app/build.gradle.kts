@@ -58,6 +58,7 @@ compose.desktop {
             modules("java.sql", "java.naming", "jdk.unsupported")
             windows {
                 menu = true
+                menuGroup = "Shield Media"
                 shortcut = true
                 dirChooser = true
                 perUserInstall = true
