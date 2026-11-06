@@ -57,4 +57,13 @@ interface PlaybackSession {
 
     /** A stream at [quality] starting at [positionMs] (the original file plays from its start). */
     suspend fun streamUri(quality: StreamQuality, positionMs: Long): String? = null
+
+    /**
+     * The file's audio tracks as the server knows them ([TrackOption.id] is the track's place,
+     * 0-based). A converted stream carries only one, so these are what its audio menu offers.
+     */
+    val sourceAudio: List<TrackOption> get() = emptyList()
+
+    /** Converted streams from now on use the file's audio track number [index] (0-based). */
+    suspend fun setAudio(index: Int) {}
 }

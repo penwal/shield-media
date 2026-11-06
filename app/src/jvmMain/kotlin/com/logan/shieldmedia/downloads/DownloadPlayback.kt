@@ -88,7 +88,7 @@ internal class DownloadPlaybackSession(
 fun DownloadPlayRoute(container: AppContainer, id: String, onExit: () -> Unit) {
     val config by produceState<PlaybackConfig?>(initialValue = null) {
         val s = container.settings.playerSettings.first()
-        value = PlaybackConfig(audioPassthrough = s.audioPassthrough, showStats = s.showStatsOverlay, rtxUpscaling = s.rtxUpscaling)
+        value = PlaybackConfig(audioPassthrough = s.audioPassthrough, showStats = s.showStatsOverlay, rtxUpscaling = s.rtxUpscaling, audioLanguages = s.audioLanguage.codes)
     }
     var currentId by remember { mutableStateOf(id) }
     val loaded = config

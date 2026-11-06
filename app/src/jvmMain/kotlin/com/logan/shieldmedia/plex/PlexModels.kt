@@ -224,6 +224,8 @@ data class PlexStream(
     val displayTitle: String? = null,
     val extendedDisplayTitle: String? = null,
     val language: String? = null,
+    /** ISO 639-2, e.g. "eng", "ita". */
+    val languageCode: String? = null,
     val title: String? = null,
     val channels: Int? = null,
     val bitDepth: Int? = null,

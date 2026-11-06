@@ -167,6 +167,16 @@ class PlexLibrary(private val session: PlexSession) {
         return server.url("/video/:/transcode/universal/start.m3u8", *query.toTypedArray()).toString()
     }
 
+    /** Makes [streamId] the part's audio track for this account; Plex uses it when it converts. */
+    suspend fun selectAudioStream(server: ActiveServer, partId: Long, streamId: Long) {
+        http.send(
+            server.url("/library/parts/$partId", "audioStreamID" to streamId, "allParts" to 1),
+            session.clientInfo,
+            server.token,
+            method = "PUT",
+        )
+    }
+
     /** The original file as a download (the server must allow downloads for this account). */
     fun downloadUrl(server: ActiveServer, partKey: String): String =
         server.url(partKey, "download" to 1, "X-Plex-Token" to server.token).toString()

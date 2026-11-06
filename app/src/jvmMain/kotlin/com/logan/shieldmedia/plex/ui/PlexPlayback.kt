@@ -16,12 +16,14 @@ import androidx.compose.ui.graphics.Color
 import com.logan.shieldmedia.designsystem.MessageState
 import com.logan.shieldmedia.plex.PlexItem
 import com.logan.shieldmedia.plex.PlexMarker
+import com.logan.shieldmedia.plex.PlexStream
 import com.logan.shieldmedia.player.PlaybackConfig
 import com.logan.shieldmedia.player.PlaybackReport
 import com.logan.shieldmedia.player.PlaybackSession
 import com.logan.shieldmedia.player.PlayerScreen
 import com.logan.shieldmedia.player.SkipMarker
 import com.logan.shieldmedia.player.StreamQuality
+import com.logan.shieldmedia.player.TrackOption
 import com.logan.shieldmedia.player.UpNext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -44,6 +46,8 @@ internal fun List<PlexMarker>.toSkipMarkers(): List<SkipMarker> = mapNotNull { m
 internal class PlexPlaybackSession(
     private val env: PlexEnv,
     private val item: PlexItem,
+    /** Preferred audio language codes, for converted streams (direct play picks with mpv). */
+    private val audioLanguages: List<String>,
     private val onPlayNext: (PlexItem) -> Unit,
 ) : PlaybackSession {
     private var next: PlexItem? = null
@@ -82,11 +86,44 @@ internal class PlexPlaybackSession(
     }
 
     override suspend fun fallbackUri(positionMs: Long): String? {
+        preferAudioLanguage()
         Log.i("PlexPlayback", "Direct play failed for ${item.ratingKey}; asking Plex to convert from ${positionMs}ms")
         return env.library.transcodeUrl(env.server, item, positionMs, sessionId)
     }
 
     override val durationMs: Long? = item.duration ?: item.media.firstOrNull()?.duration
+
+    private val part = item.media.firstOrNull()?.parts?.firstOrNull()
+    private val audioStreams = part?.streams?.filter { it.streamType == PlexStream.AUDIO }.orEmpty()
+    /** The track converted streams use (index into [audioStreams]); null until chosen. */
+    private var audioIndex: Int? = null
+
+    override val sourceAudio: List<TrackOption>
+        get() {
+            val current = audioIndex ?: audioStreams.indexOfFirst { it.selected == true }
+            return audioStreams.mapIndexed { i, s ->
+                TrackOption(s.language ?: s.displayTitle ?: "Track ${i + 1}", s.extendedDisplayTitle ?: s.displayTitle, i == current, i)
+            }
+        }
+
+    override suspend fun setAudio(index: Int) {
+        val stream = audioStreams.getOrNull(index) ?: return
+        val partId = part?.id ?: return
+        audioIndex = index
+        runCatching { env.library.selectAudioStream(env.server, partId, stream.id) }
+            .onFailure { Log.w("PlexPlayback", "Couldn't choose audio track ${stream.id}", it) }
+    }
+
+    /** Before converting: a track in the preferred language, unless one was already chosen here. */
+    private suspend fun preferAudioLanguage() {
+        if (audioIndex != null) return
+        val match = audioStreams.indexOfFirst { it.languageCode?.lowercase() in audioLanguages }
+        when {
+            match < 0 -> audioIndex = audioStreams.indexOfFirst { it.selected == true }.takeIf { it >= 0 }
+            audioStreams[match].selected == true -> audioIndex = match
+            else -> setAudio(match)
+        }
+    }
 
     // Converted steps that would actually be smaller than the file: no point offering
     // "1080p 20 Mbps" for a 1080p file that is 10 Mbps already.
@@ -103,6 +140,7 @@ internal class PlexPlaybackSession(
             val part = item.media.firstOrNull()?.parts?.firstOrNull() ?: return null
             return env.library.directPlayUrl(env.server, part)
         }
+        preferAudioLanguage()
         Log.i("PlexPlayback", "Converting ${item.ratingKey} at ${quality.label} from ${positionMs}ms")
         return env.library.transcodeUrl(env.server, item, positionMs, sessionId, quality)
     }
@@ -139,7 +177,7 @@ fun PlexPlayerRoute(
                     MessageState("Can't play this", "Plex has no playable file for this item.")
                 } else {
                     val session = remember(plexItem) {
-                        PlexPlaybackSession(env, plexItem) { nextItem ->
+                        PlexPlaybackSession(env, plexItem, config.audioLanguages) { nextItem ->
                             startFromBeginning = (nextItem.viewOffset ?: 0) == 0L
                             currentKey = nextItem.ratingKey
                         }

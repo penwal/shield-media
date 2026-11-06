@@ -82,6 +82,8 @@ data class PlaybackConfig(
     val showStats: Boolean = false,
     /** NVIDIA RTX Video Super Resolution for videos smaller than the screen. */
     val rtxUpscaling: Boolean = true,
+    /** Preferred audio language codes ("en", "eng"), best first; empty: the file's default track. */
+    val audioLanguages: List<String> = listOf("en", "eng"),
     val userAgent: String = "ShieldMedia/1.0 (Windows)",
     /** Live TV: how much video to hold before starting. */
     val liveBufferMs: Int = 3_000,
@@ -91,6 +93,8 @@ data class PlaybackConfig(
 fun PlaybackConfig.mpvOptions(live: Boolean = false): Map<String, String> = buildMap {
     put("user-agent", userAgent)
     if (audioPassthrough) put("audio-spdif", "ac3,eac3,dts,dts-hd,truehd")
+    // Starts on a track in this language when the file has one; otherwise its default.
+    if (audioLanguages.isNotEmpty()) put("alang", audioLanguages.joinToString(","))
     if (live) {
         put("cache-secs", (liveBufferMs / 1000.0 * 4).toString())
         put("demuxer-readahead-secs", (liveBufferMs / 1000.0).toString())

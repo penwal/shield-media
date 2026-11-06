@@ -40,6 +40,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import com.logan.shieldmedia.plex.PlexState
 import com.logan.shieldmedia.settings.LiveBuffer
+import com.logan.shieldmedia.settings.AudioLanguage
 import com.logan.shieldmedia.settings.UiSize
 import com.logan.shieldmedia.settings.PlayerSettings
 import com.logan.shieldmedia.settings.SettingsRepository
@@ -210,6 +211,18 @@ fun SettingsScreen(
                     SettingRow("Audio passthrough (sends Dolby/DTS to an AV receiver)", settings.audioPassthrough) {
                         scope.launch { repository.setAudioPassthrough(it) }
                     }
+                }
+                item {
+                    // Cycles through the languages.
+                    ShieldListItem(
+                        selected = false,
+                        onClick = {
+                            val all = AudioLanguage.entries
+                            scope.launch { repository.setAudioLanguage(all[(all.indexOf(settings.audioLanguage) + 1) % all.size]) }
+                        },
+                        headlineContent = { Text("Preferred audio language: ${settings.audioLanguage.label}") },
+                        supportingContent = { Text("Movies and shows start in this language when they have it (Plex conversions too)") },
+                    )
                 }
                 item {
                     SettingRow("NVIDIA RTX upscaling (sharpens videos smaller than your screen)", settings.rtxUpscaling) {

@@ -13,6 +13,8 @@ data class PlayerSettings(
     val showStatsOverlay: Boolean = false,
     /** Upscales videos smaller than the screen with NVIDIA RTX Video Super Resolution. */
     val rtxUpscaling: Boolean = true,
+    /** Audio track to start on when a file has several (e.g. English over an Italian default). */
+    val audioLanguage: AudioLanguage = AudioLanguage.English,
     val liveBuffer: LiveBuffer = LiveBuffer.Balanced,
     val uiSize: UiSize = UiSize.Standard,
 )
@@ -22,6 +24,18 @@ enum class UiSize(val label: String, val scale: Float) {
     Compact("Compact", 0.85f),
     Standard("Standard", 1.0f),
     Large("Large", 1.15f),
+}
+
+/** [codes]: ISO 639-1 and 639-2 forms, as files and Plex tag them. Empty: the file's own default. */
+enum class AudioLanguage(val label: String, val codes: List<String>) {
+    English("English", listOf("en", "eng")),
+    Original("The file's default", emptyList()),
+    Spanish("Spanish", listOf("es", "spa")),
+    French("French", listOf("fr", "fra", "fre")),
+    Italian("Italian", listOf("it", "ita")),
+    German("German", listOf("de", "deu", "ger")),
+    Japanese("Japanese", listOf("ja", "jpn")),
+    Portuguese("Portuguese", listOf("pt", "por")),
 }
 
 enum class LiveBuffer(val label: String, val millis: Int, val detail: String) {
@@ -37,6 +51,7 @@ class SettingsRepository {
         val AudioPassthrough = booleanPreferencesKey("audio_passthrough")
         val StatsOverlay = booleanPreferencesKey("stats_overlay")
         val RtxUpscaling = booleanPreferencesKey("rtx_upscaling")
+        val AudioLanguageKey = intPreferencesKey("audio_language")
         val LiveBufferKey = intPreferencesKey("live_buffer")
         val UiSizeKey = intPreferencesKey("ui_size")
     }
@@ -46,6 +61,7 @@ class SettingsRepository {
             audioPassthrough = p[Keys.AudioPassthrough] ?: false,
             showStatsOverlay = p[Keys.StatsOverlay] ?: false,
             rtxUpscaling = p[Keys.RtxUpscaling] ?: true,
+            audioLanguage = AudioLanguage.entries.getOrNull(p[Keys.AudioLanguageKey] ?: -1) ?: AudioLanguage.English,
             liveBuffer = LiveBuffer.entries.getOrNull(p[Keys.LiveBufferKey] ?: -1) ?: LiveBuffer.Balanced,
             uiSize = UiSize.entries.getOrNull(p[Keys.UiSizeKey] ?: -1) ?: UiSize.Standard,
         )
@@ -65,6 +81,10 @@ class SettingsRepository {
 
     suspend fun setShowStatsOverlay(value: Boolean) {
         store.edit { it[Keys.StatsOverlay] = value }
+    }
+
+    suspend fun setAudioLanguage(value: AudioLanguage) {
+        store.edit { it[Keys.AudioLanguageKey] = value.ordinal }
     }
 
     suspend fun setRtxUpscaling(value: Boolean) {

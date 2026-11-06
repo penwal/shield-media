@@ -138,6 +138,8 @@ fun PlayerScreen(
     var networkRetries by remember { mutableIntStateOf(0) }
     var currentUri by remember { mutableStateOf(uri) }
     var quality by remember { mutableStateOf(StreamQuality.Original) }
+    /** Playing a stream the server converted (a quality step or the fallback), not the file. */
+    var converted by remember { mutableStateOf(false) }
     var notice by remember { mutableStateOf<String?>(null) }
     var stallGraceUntil by remember { mutableLongStateOf(System.currentTimeMillis() + STALL_GRACE_MS) }
 
@@ -153,6 +155,15 @@ fun PlayerScreen(
     suspend fun convertedUri(atMs: Long): String? =
         if (quality.isOriginal) session?.fallbackUri(atMs) else session?.streamUri(quality, atMs)
 
+    /** Starts the converted stream again at [atMs] (after a seek back, or with other audio). */
+    suspend fun restartConverted(atMs: Long) {
+        val restarted = convertedUri(atMs) ?: return
+        timelineOffsetMs = atMs
+        currentUri = restarted
+        stallGraceUntil = System.currentTimeMillis() + STALL_GRACE_MS
+        player.load(restarted)
+    }
+
     /**
      * Seeks to [fileMs] on the file's timeline. A converted stream only covers from where it was
      * started, so going back before that asks the server to start it again from there.
@@ -163,13 +174,14 @@ fun PlayerScreen(
             player.seekTo(target - timelineOffsetMs)
             return
         }
-        scope.launch {
-            val restarted = convertedUri(target) ?: return@launch
-            timelineOffsetMs = target
-            currentUri = restarted
-            stallGraceUntil = System.currentTimeMillis() + STALL_GRACE_MS
-            player.load(restarted)
-        }
+        scope.launch { restartConverted(target) }
+    }
+
+    /** Going from the file to a converted stream: keep the audio track that was playing. */
+    suspend fun carryAudioOver() {
+        if (converted) return
+        val n = player.tracks.value.filter { it.type == "audio" }.indexOfFirst { it.selected }
+        if (n >= 0) session?.setAudio(n)
     }
 
     fun seekBy(deltaMs: Long) {
@@ -183,8 +195,10 @@ fun PlayerScreen(
         val s = session ?: return
         val resumeAt = if (loaded) filePosition() else startPositionMs
         scope.launch {
+            if (!q.isOriginal && loaded) carryAudioOver()
             val next = s.streamUri(q, resumeAt) ?: return@launch
             quality = q
+            converted = !q.isOriginal
             error = null
             currentUri = next
             stallGraceUntil = System.currentTimeMillis() + STALL_GRACE_MS
@@ -208,11 +222,13 @@ fun PlayerScreen(
         triedFallback = true
         val resumeAt = filePosition().takeIf { loaded } ?: startPositionMs
         scope.launch {
+            if (loaded) carryAudioOver()
             val fallback = s.fallbackUri(resumeAt)
             if (fallback == null) {
                 error = cause
                 return@launch
             }
+            converted = true
             error = null
             timelineOffsetMs = resumeAt
             stallGraceUntil = System.currentTimeMillis() + STALL_GRACE_MS
@@ -461,10 +477,26 @@ fun PlayerScreen(
             ) {
                 val kind = panel ?: TrackPanel.Audio
                 val rows: List<PanelRow> = when (kind) {
-                    TrackPanel.Audio -> tracks.audioOptions().map { o ->
-                        PanelRow.Option(o.title, o.detail, o.selected) {
-                            o.id?.let(player::selectAudio)
-                            panel = null
+                    // A converted stream has one audio track: offer the file's, and convert again with the choice.
+                    TrackPanel.Audio -> if (converted && session?.sourceAudio.orEmpty().isNotEmpty()) {
+                        session!!.sourceAudio.map { o ->
+                            PanelRow.Option(o.title, o.detail, o.selected) {
+                                panel = null
+                                if (!o.selected) {
+                                    val at = filePosition()
+                                    scope.launch {
+                                        session.setAudio(o.id!!)
+                                        restartConverted(at)
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        tracks.audioOptions().map { o ->
+                            PanelRow.Option(o.title, o.detail, o.selected) {
+                                o.id?.let(player::selectAudio)
+                                panel = null
+                            }
                         }
                     }
                     TrackPanel.Subtitles -> tracks.subtitleOptions().map { o ->
