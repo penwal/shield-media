@@ -240,7 +240,7 @@ fun SettingsScreen(
                     ShieldListItem(
                         selected = false,
                         onClick = {},
-                        headlineContent = { Text("Shield Media for Windows 1.1.0") },
+                        headlineContent = { Text("Shield Media for Windows 1.1.1") },
                         supportingContent = { Text("Shortcuts while watching: Space play/pause, ← → skip, ↑ ↓ volume, F full screen, M mute, S skip intro, Esc back") },
                     )
                 }
