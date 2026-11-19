@@ -54,6 +54,10 @@ object PlayerFactory {
         val trackSelector = DefaultTrackSelector(context).apply {
             parameters = buildUponParameters()
                 .setPreferredAudioLanguage(Locale.getDefault().language)
+                // Subtitles start off: ignore tracks the file flags as default and the device's
+                // caption settings. Forced tracks (lines in another language) still show.
+                .setPreferredTextLanguages()
+                .setIgnoredTextSelectionFlags(C.SELECTION_FLAG_DEFAULT)
                 .build()
         }
 

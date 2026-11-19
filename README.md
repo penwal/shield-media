@@ -4,7 +4,7 @@ A Plex and live TV app for the NVIDIA Shield and other Android TV boxes.
 
 - **Plex**: plays your movies and shows at full original quality (4K, HDR, Dolby Vision, lossless audio) with no transcoding.
 - **Live TV**: add your own IPTV provider (Xtream Codes login or an M3U link) for channels, a TV guide, movies and series.
-- **Blu-Ray room**: a cinema-style browsing mode for Plex libraries with "Blu-Ray", "4K", "UHD" or "Remux" in their name.
+- **Blu-Ray room**: a cinema-style browsing mode for Plex libraries with "Blu-Ray" or "Remux" in their name.
 - **Commercial cover (beta)**: during live TV ad breaks, it shows a "short commercial break" screen with a small live preview. You can turn this off in Settings.
 
 The app doesn't include any content or IPTV service. You sign in with your own Plex account and add your own provider.

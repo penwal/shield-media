@@ -82,10 +82,13 @@ import com.logan.shieldmedia.designsystem.Spacing
 import com.logan.shieldmedia.plex.PlexItem
 import kotlinx.coroutines.launch
 
-/** Libraries that hold reference-quality copies get the showcase treatment. */
+/**
+ * Libraries of disc remuxes get the showcase (Blu-Ray room) treatment: named "Blu-Ray" or
+ * "Remux". A plain "4K Movies" library is ordinary encodes, so it stays a normal library.
+ */
 fun isPremiumLibrary(title: String): Boolean {
     val t = title.lowercase()
-    return listOf("blu-ray", "bluray", "blu ray", "4k", "uhd", "remux").any { it in t }
+    return listOf("blu-ray", "bluray", "blu ray", "remux").any { it in t }
 }
 
 private val Ice = Color(0xFFD8ECFF)
