@@ -4,7 +4,7 @@ The Windows version of Shield Media: Plex and live TV on the PC.
 
 - **Plex**: plays movies and shows at full original quality (4K, HDR, Dolby Vision, lossless audio) with no transcoding.
 - **Live TV**: add your own IPTV provider (Xtream Codes login or an M3U link) for channels, a TV guide, catch-up, movies and series.
-- **Blu-Ray room**: the cinema-style mode for Plex libraries with "Blu-Ray", "4K", "UHD" or "Remux" in their name, with trailers playing behind.
+- **Blu-Ray room**: the cinema-style mode for Plex libraries with "Blu-Ray" or "Remux" in their name, with trailers playing behind.
 
 The app doesn't include any content or IPTV service. You sign in with your own Plex account and add your own provider.
 

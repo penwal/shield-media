@@ -95,6 +95,9 @@ fun PlaybackConfig.mpvOptions(live: Boolean = false): Map<String, String> = buil
     if (audioPassthrough) put("audio-spdif", "ac3,eac3,dts,dts-hd,truehd")
     // Starts on a track in this language when the file has one; otherwise its default.
     if (audioLanguages.isNotEmpty()) put("alang", audioLanguages.joinToString(","))
+    // Subtitles start off, even when the file flags a track as default; only "forced" tracks
+    // (lines in another language) still show. The subtitles menu turns them on.
+    put("subs-fallback", "no")
     if (live) {
         put("cache-secs", (liveBufferMs / 1000.0 * 4).toString())
         put("demuxer-readahead-secs", (liveBufferMs / 1000.0).toString())
