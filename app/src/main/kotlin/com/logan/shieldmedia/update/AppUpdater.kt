@@ -14,7 +14,9 @@ import java.io.IOException
 import kotlin.coroutines.coroutineContext
 
 private const val LATEST_RELEASE = "https://api.github.com/repos/penwal/shield-media/releases/latest"
-private const val APK_NAME = "ShieldMedia.apk"
+private const val APK_NAME = "PlexReforged-FireTV-Android.apk"
+/** What releases called the APK before the rename; still attached to releases for older installs. */
+private const val OLD_APK_NAME = "ShieldMedia.apk"
 
 /** A newer version published on GitHub. */
 data class AppRelease(val version: String, val notes: String, val apkUrl: String, val size: Long)
@@ -39,7 +41,9 @@ class AppUpdater(private val context: Context, private val okHttp: OkHttpClient)
             val version = json.getString("tag_name").removePrefix("v")
             if (!isNewer(version, installedVersion)) return@runCatching null
             val assets = json.getJSONArray("assets")
-            val apk = (0 until assets.length()).map(assets::getJSONObject).firstOrNull { it.getString("name") == APK_NAME }
+            val files = (0 until assets.length()).map(assets::getJSONObject)
+            val apk = files.firstOrNull { it.getString("name") == APK_NAME }
+                ?: files.firstOrNull { it.getString("name") == OLD_APK_NAME }
                 ?: return@runCatching null
             AppRelease(
                 version = version,

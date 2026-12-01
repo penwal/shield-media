@@ -105,7 +105,7 @@ fun UpdatePrompt(updater: AppUpdater, release: AppRelease, onDismiss: () -> Unit
             )
             Spacer(Modifier.height(10.dp))
             Text(
-                "Shield Media ${release.version}",
+                "Plex Reforged ${release.version}",
                 style = MaterialTheme.typography.headlineMedium,
                 fontWeight = FontWeight.SemiBold,
                 color = ShieldColors.OnSurface,

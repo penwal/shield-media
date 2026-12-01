@@ -17,7 +17,7 @@ class PlexException(val code: Int, message: String) : Exception(message) {
 /** Identity Plex wants on every request; it is how the device shows up under "Authorized Devices". */
 data class PlexClientInfo(
     val clientId: String,
-    val product: String = "Shield Media",
+    val product: String = "Plex Reforged",
     val version: String = "0.1.0",
 )
 

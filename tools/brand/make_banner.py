@@ -59,7 +59,7 @@ def banner(scale):
     play_mark(img, w * 0.155, h * 0.5, h * 0.14)
     title = font(int(h * 0.165), 700)
     sub = font(int(h * 0.075), 500)
-    d.text((w * 0.255, h * 0.53), "Shield Media", font=title, fill=WHITE, anchor="lb")
+    d.text((w * 0.255, h * 0.53), "Plex Reforged", font=title, fill=WHITE, anchor="lb")
     d.text((w * 0.258, h * 0.6), "PLEX  ·  LIVE TV", font=sub, fill=(163, 169, 181), anchor="lt")
     return img
 

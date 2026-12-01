@@ -19,7 +19,7 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "ShieldMedia"
+rootProject.name = "PlexReforged"
 include(":app")
 include(":core:designsystem")
 include(":core:player")

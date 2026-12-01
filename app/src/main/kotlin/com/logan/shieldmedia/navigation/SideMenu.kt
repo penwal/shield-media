@@ -139,7 +139,7 @@ private fun Brand(open: Boolean) {
         }
         AnimatedVisibility(open, enter = fadeIn(tween(220, delayMillis = 60)), exit = fadeOut(tween(100))) {
             Column {
-                Text("Shield Media", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = ShieldColors.OnSurface)
+                Text("Plex Reforged", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = ShieldColors.OnSurface)
                 Text("PLEX · LIVE TV", style = MaterialTheme.typography.labelSmall, color = ShieldColors.OnSurfaceFaint)
             }
         }

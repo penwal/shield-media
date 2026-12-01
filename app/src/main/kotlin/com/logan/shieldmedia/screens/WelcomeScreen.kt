@@ -132,7 +132,7 @@ fun WelcomeScreen(container: AppContainer, onDone: () -> Unit) {
                         ShieldColors.Accent,
                     )
                 }
-                Text("Shield Media", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, color = ShieldColors.OnSurface)
+                Text("Plex Reforged", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, color = ShieldColors.OnSurface)
             }
             Spacer(Modifier.height(44.dp))
             AnimatedContent(
