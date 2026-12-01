@@ -1,5 +1,6 @@
 package com.logan.shieldmedia.navigation
 
+import kotlinx.coroutines.flow.map
 import android.net.Uri
 import android.os.SystemClock
 import androidx.activity.compose.BackHandler
@@ -402,6 +403,8 @@ private fun MainScaffold(
                 // Order: regular movie libraries, then premium ones (Blu-Ray/4K), then TV.
                 container.plexLibrary.sections(server)
                     .filter { it.type == "movie" || it.type == "show" }
+                    // Genres and collections load now, so each library's filter bar is ready when it opens.
+                    .also { libs -> launch { container.plexLibrary.prefetchFilters(server, libs.map { it.key }) } }
                     .sortedBy { s -> if (s.type == "show") 2 else if (isPremiumLibrary(s.title)) 1 else 0 }
                     .map { s ->
                         val icons = com.logan.shieldmedia.designsystem.ShieldIcons
@@ -510,7 +513,11 @@ private fun MainScaffold(
                     exitTransition = { fadeOut(tween(150)) },
                 ) {
                     composable(Destination.Home.route) {
-                        plex { env -> PlexHomeScreen(env, onOpen = openItem, onPlay = onPlayPlex) }
+                        val majorOnly by container.settings.playerSettings
+                            .map { it.homeMajorTitles }
+                            .collectAsState(initial = null)
+                        // Waits for the setting, so Home doesn't load one way and then the other.
+                        majorOnly?.let { major -> plex { env -> PlexHomeScreen(env, onOpen = openItem, onPlay = onPlayPlex, majorOnly = major) } }
                     }
                     composable(
                         LIBRARY_ROUTE,
@@ -568,6 +575,7 @@ private fun MainScaffold(
                         SettingsScreen(
                             repository = container.settings,
                             plexSession = container.plexSession,
+                            plexLibrary = container.plexLibrary,
                             onPlexSignIn = onPlexSignIn,
                             onPlexProfiles = onPlexProfiles,
                             onOpenIptvSources = { navController.navigate(IPTV_SOURCES_ROUTE) },

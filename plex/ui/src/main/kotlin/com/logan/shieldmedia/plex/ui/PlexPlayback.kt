@@ -15,6 +15,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import com.logan.shieldmedia.designsystem.MessageState
 import com.logan.shieldmedia.plex.PlexItem
+import com.logan.shieldmedia.plex.PlexStream
 import com.logan.shieldmedia.player.PlaybackConfig
 import com.logan.shieldmedia.player.PlaybackReport
 import com.logan.shieldmedia.player.PlaybackSession
@@ -33,6 +34,8 @@ private val reportScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 internal class PlexPlaybackSession(
     private val env: PlexEnv,
     private val item: PlexItem,
+    /** Preferred audio language codes, for a converted stream (direct play picks with ExoPlayer). */
+    private val audioLanguages: List<String>,
     private val onPlayNext: (PlexItem) -> Unit,
 ) : PlaybackSession {
     private var next: PlexItem? = null
@@ -78,7 +81,21 @@ internal class PlexPlaybackSession(
 
     override suspend fun fallbackUri(positionMs: Long): String? {
         Log.i("PlexPlayback", "Direct play failed for ${item.ratingKey}; asking Plex to convert from ${positionMs}ms")
+        preferAudioLanguage()
         return env.library.transcodeUrl(env.server, item, positionMs, sessionId)
+    }
+
+    /**
+     * A converted stream carries one audio track, the one the server has selected: make that a
+     * track in the preferred language, if the file has one and it isn't selected already.
+     */
+    private suspend fun preferAudioLanguage() {
+        val part = item.media.firstOrNull()?.parts?.firstOrNull() ?: return
+        val audio = part.streams.filter { it.streamType == PlexStream.AUDIO }
+        val match = audio.firstOrNull { it.languageCode?.lowercase() in audioLanguages } ?: return
+        if (match.selected == true) return
+        runCatching { env.library.selectAudioStream(env.server, part.id, match.id) }
+            .onFailure { Log.w("PlexPlayback", "Couldn't choose audio track ${match.id}", it) }
     }
 }
 
@@ -113,7 +130,7 @@ fun PlexPlayerRoute(
                     MessageState("Can't play this", "Plex has no playable file for this item.")
                 } else {
                     val session = remember(plexItem) {
-                        PlexPlaybackSession(env, plexItem) { nextItem ->
+                        PlexPlaybackSession(env, plexItem, config.audioLanguages) { nextItem ->
                             startFromBeginning = (nextItem.viewOffset ?: 0) == 0L
                             currentKey = nextItem.ratingKey
                         }

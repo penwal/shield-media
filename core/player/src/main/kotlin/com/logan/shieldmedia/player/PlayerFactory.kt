@@ -26,6 +26,8 @@ data class PlaybackConfig(
     val liveBufferMs: Int = 3_000,
     /** Live TV: cover the picture during detected commercial breaks. */
     val hideCommercials: Boolean = false,
+    /** Preferred audio language codes ("en", "eng"), best first; empty: the file's default track. */
+    val audioLanguages: List<String> = listOf("en", "eng"),
 )
 
 object PlayerFactory {
@@ -53,7 +55,9 @@ object PlayerFactory {
 
         val trackSelector = DefaultTrackSelector(context).apply {
             parameters = buildUponParameters()
-                .setPreferredAudioLanguage(Locale.getDefault().language)
+                // A track in the chosen language wins over the file's default (e.g. English over a
+                // default Italian track). None chosen: the Shield's own language, then the default.
+                .setPreferredAudioLanguages(*config.audioLanguages.ifEmpty { listOf(Locale.getDefault().language) }.toTypedArray())
                 // Subtitles start off: ignore tracks the file flags as default and the device's
                 // caption settings. Forced tracks (lines in another language) still show.
                 .setPreferredTextLanguages()

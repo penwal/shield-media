@@ -58,13 +58,18 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 
-class PlexHomeViewModel(private val env: PlexEnv) : ViewModel() {
+class PlexHomeViewModel(
+    private val env: PlexEnv,
+    /** Movie rows keep to major releases (Settings: "Home shows major titles only"). */
+    private val majorOnly: Boolean = false,
+) : ViewModel() {
+    private val cacheKey = "${env.key}-$majorOnly"
     // Home starts fresh each time it's opened from the menu; the last rows show at once while
     // they're re-fetched, instead of loading placeholders every time.
-    private val _hubs = MutableStateFlow<Loadable<List<PlexHub>>>(lastHubs[env.key]?.let { Loadable.Ready(it) } ?: Loadable.Loading)
+    private val _hubs = MutableStateFlow<Loadable<List<PlexHub>>>(lastHubs[cacheKey]?.let { Loadable.Ready(it) } ?: Loadable.Loading)
     val hubs: StateFlow<Loadable<List<PlexHub>>> = _hubs
     val focus = FocusMemory()
-    var focusedItem by mutableStateOf(lastHubs[env.key]?.firstOrNull()?.items?.firstOrNull())
+    var focusedItem by mutableStateOf(lastHubs[cacheKey]?.firstOrNull()?.items?.firstOrNull())
 
     init {
         refresh()
@@ -86,6 +91,34 @@ class PlexHomeViewModel(private val env: PlexEnv) : ViewModel() {
             val shows = hubsOf("show")
             fun pick(hubs: List<PlexHub>, context: String, title: String? = null) =
                 hubs.firstOrNull { it.context == context && it.items.isNotEmpty() }?.let { h -> title?.let { h.copy(title = it) } ?: h }
+
+            /**
+             * Major titles only: a deeper look at each regular movie library, newest first by
+             * [sort], narrowed to major releases, so the row is still full after the small films
+             * drop out.
+             */
+            suspend fun majorRow(hub: PlexHub?, sort: String): PlexHub? {
+                hub ?: return null
+                val released = sort.startsWith("originallyAvailableAt")
+                val today = java.time.LocalDate.now().toString()
+                val newest = sections
+                    .filter { it.type == "movie" && !isPremiumLibrary(it.title) }
+                    .flatMap { s -> runCatching { env.library.sectionItems(env.server, s.key, 0, 150, sort).metadata }.getOrDefault(emptyList()) }
+                    .filter { !released || (it.originallyAvailableAt ?: "") <= today }
+                    .sortedByDescending { if (released) it.originallyAvailableAt.orEmpty() else (it.addedAt ?: 0L).toString().padStart(12, '0') }
+                val major = env.library.majorTitles(newest)
+                return hub.copy(items = newest.filter { it.guid in major }.take(20)).takeIf { it.items.isNotEmpty() }
+            }
+
+            suspend fun majorOnly(hub: PlexHub?): PlexHub? {
+                hub ?: return null
+                val major = env.library.majorTitles(hub.items)
+                return hub.copy(items = hub.items.filter { it.guid in major }).takeIf { it.items.isNotEmpty() }
+            }
+
+            val released = pick(movies, "hub.movie.recentlyreleased", "Recently Released Movies")
+            val added = pick(movies, "hub.movie.recentlyadded", "Recently Added Movies")
+            val seasonal = pick(movies, "hub.movie.curated") // seasonal (e.g. "Oh, The Horror!" in October)
             // Blu-Ray titles stay out of Continue Watching: they're resumed from the Blu-Ray room.
             val premiumKeys = sections.filter { it.type == "movie" && isPremiumLibrary(it.title) }.map { it.key }.toSet()
             fun PlexItem.isPremium() = librarySectionTitle?.let(::isPremiumLibrary) == true ||
@@ -94,15 +127,15 @@ class PlexHomeViewModel(private val env: PlexEnv) : ViewModel() {
                 env.library.continueWatching(env.server)
                     ?.let { h -> h.copy(items = h.items.filterNot { it.isPremium() }) }
                     ?.takeIf { it.items.isNotEmpty() },
-                pick(movies, "hub.movie.recentlyreleased", "Recently Released Movies"),
-                pick(movies, "hub.movie.recentlyadded", "Recently Added Movies"),
+                if (majorOnly) majorRow(released, "originallyAvailableAt:desc") else released,
+                if (majorOnly) majorRow(added, "addedAt:desc") else added,
                 pick(shows, "hub.tv.recentlyaired", "Recently Released Episodes"),
                 pick(shows, "hub.tv.recentlyadded", "Recently Added TV"),
-                pick(movies, "hub.movie.curated"), // seasonal (e.g. "Oh, The Horror!" in October)
+                if (majorOnly) majorOnly(seasonal) else seasonal,
             )
         }
         result.onSuccess { hubs ->
-            lastHubs[env.key] = hubs
+            lastHubs[cacheKey] = hubs
             _hubs.value = Loadable.Ready(hubs)
             // Show something in the hero and backdrop before the user has moved at all.
             if (focusedItem == null) focusedItem = hubs.firstOrNull()?.items?.firstOrNull()
@@ -119,8 +152,8 @@ internal fun PlexHub.isContinueWatching() =
 private fun PlexHub.useLandscape() = isContinueWatching() || type == "episode" || type == "clip"
 
 @Composable
-fun PlexHomeScreen(env: PlexEnv, onOpen: (PlexItem) -> Unit, onPlay: PlexPlayHandler) {
-    val vm = viewModel(key = "home-${env.key}") { PlexHomeViewModel(env) }
+fun PlexHomeScreen(env: PlexEnv, onOpen: (PlexItem) -> Unit, onPlay: PlexPlayHandler, majorOnly: Boolean = false) {
+    val vm = viewModel(key = "home-${env.key}-$majorOnly") { PlexHomeViewModel(env, majorOnly) }
     val hubs by vm.hubs.collectAsStateWithLifecycle()
 
     LaunchedEffect(Unit) { vm.refresh() }

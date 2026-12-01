@@ -55,6 +55,7 @@ fun PlexPlayRoute(container: AppContainer, ratingKey: String, fromStart: Boolean
             autoFrameRate = s.autoFrameRate,
             audioPassthrough = s.audioPassthrough,
             showStats = s.showStatsOverlay,
+            audioLanguages = s.audioLanguage.codes,
         )
     }
     val server = (plexState as? PlexState.Ready)?.server
@@ -72,7 +73,7 @@ fun PlexPlayRoute(container: AppContainer, ratingKey: String, fromStart: Boolean
 fun VodPlayRoute(container: AppContainer, request: VodPlayRequest, onExit: () -> Unit) {
     val config by produceState<PlaybackConfig?>(initialValue = null) {
         val s = container.settings.playerSettings.first()
-        value = PlaybackConfig(autoFrameRate = s.autoFrameRate, audioPassthrough = s.audioPassthrough, showStats = s.showStatsOverlay)
+        value = PlaybackConfig(autoFrameRate = s.autoFrameRate, audioPassthrough = s.audioPassthrough, showStats = s.showStatsOverlay, audioLanguages = s.audioLanguage.codes)
     }
     val loaded = config
     if (loaded == null) {
@@ -100,6 +101,7 @@ fun LiveRoute(
             userAgent = repo.userAgent(playlistId) ?: DEFAULT_USER_AGENT,
             liveBufferMs = s.liveBuffer.millis,
             hideCommercials = s.hideCommercials,
+            audioLanguages = s.audioLanguage.codes,
         )
     }
     val loaded = config
@@ -126,6 +128,7 @@ fun PlayerRoute(
             autoFrameRate = s.autoFrameRate,
             audioPassthrough = s.audioPassthrough,
             showStats = s.showStatsOverlay,
+            audioLanguages = s.audioLanguage.codes,
         ).let { c -> userAgent?.let { c.copy(userAgent = it) } ?: c }
     }
     val loaded = config

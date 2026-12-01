@@ -22,6 +22,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Replay
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberCoroutineScope
@@ -192,6 +193,23 @@ fun PlexDetailsScreen(
     }
 }
 
+/**
+ * "May buffer" when the file's bitrate is more than the last speed test to this server measured
+ * (Settings: Test connection speed). Nothing when it fits, or when there's been no test.
+ */
+@Composable
+private fun BufferWarning(env: PlexEnv, item: PlexItem) {
+    val speed by env.library.speedMbps.collectAsState()
+    val mbps = speed ?: return
+    val fileMbps = item.media.firstOrNull()?.bitrate?.div(1000.0) ?: return
+    if (fileMbps <= mbps * 0.9) return
+    Text(
+        "May buffer: this file needs about %.0f Mbps and your connection to the server tested at %.0f Mbps.".format(fileMbps, mbps),
+        style = MaterialTheme.typography.bodyMedium,
+        color = ShieldColors.Accent,
+    )
+}
+
 @Composable
 private fun DetailsHero(env: PlexEnv, item: PlexItem, vm: PlexDetailsViewModel, onPlay: PlexPlayHandler) {
     Column(
@@ -210,6 +228,7 @@ private fun DetailsHero(env: PlexEnv, item: PlexItem, vm: PlexDetailsViewModel, 
             )
         }
         FactsAndBadges(item)
+        BufferWarning(env, item)
         item.tagline?.takeIf { it.isNotBlank() }?.let {
             Text(it, style = MaterialTheme.typography.titleMedium, color = ShieldColors.OnSurface.copy(alpha = 0.9f))
         }

@@ -1,5 +1,8 @@
 package com.logan.shieldmedia.plex
 
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
+import java.util.concurrent.ConcurrentHashMap
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 
@@ -7,6 +10,15 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
 class PlexLibrary(private val session: PlexSession) {
 
     private val http get() = session.http
+
+    // Kept for the whole run, so a library's filter bar is complete the moment it opens.
+    private val genreCache = ConcurrentHashMap<String, List<LibrarySection>>()
+    private val collectionCache = ConcurrentHashMap<String, List<PlexItem>>()
+    /** Plex guid -> whether it's a major release (see [majorTitles]). */
+    private val majorCache = ConcurrentHashMap<String, Boolean>()
+
+    /** The last speed test to the connected server (Mbps), for "may buffer" warnings. */
+    val speedMbps get() = session.speedMbps
 
     private fun ActiveServer.url(path: String, vararg query: Pair<String, Any>): HttpUrl =
         "$baseUrl$path".toHttpUrl().newBuilder().apply {
@@ -57,9 +69,69 @@ class PlexLibrary(private val session: PlexSession) {
     suspend fun extras(server: ActiveServer, ratingKey: String): List<PlexItem> =
         server.container("/library/metadata/$ratingKey/extras").metadata
 
+    fun cachedGenres(server: ActiveServer, sectionKey: String): List<LibrarySection>? = genreCache["${server.id}/$sectionKey"]
+
+    fun cachedCollections(server: ActiveServer, sectionKey: String): List<PlexItem>? = collectionCache["${server.id}/$sectionKey"]
+
+    /** A library's collections (e.g. "Marvel Cinematic Universe"), as items with a poster and count. */
+    suspend fun collections(server: ActiveServer, sectionKey: String): List<PlexItem> =
+        server.container("/library/sections/$sectionKey/collections").metadata.also { collectionCache["${server.id}/$sectionKey"] = it }
+
+    suspend fun collectionItems(server: ActiveServer, collectionKey: String): List<PlexItem> =
+        server.container("/library/collections/$collectionKey/children").metadata
+
+    /** Loads every library's genres and collections in the background, ahead of opening it. */
+    suspend fun prefetchFilters(server: ActiveServer, sectionKeys: List<String>) = coroutineScope {
+        sectionKeys.forEach { key ->
+            launch { runCatching { genres(server, key) } }
+            launch { runCatching { collections(server, key) } }
+        }
+    }
+
+    /**
+     * The guids of [items] that are major releases: over $50M at the box office, a budget over
+     * $40M, or more than 50,000 IMDb votes, from Plex's online metadata (20 titles a request).
+     * Titles it can't look up (offline, not matched) are kept rather than hidden.
+     */
+    suspend fun majorTitles(items: List<PlexItem>): Set<String> {
+        val guids = items.mapNotNull { it.guid }.distinct()
+        val token = session.accountToken() ?: return guids.toSet()
+        val unknown = mutableSetOf<String>()
+        guids.filter { it.startsWith("plex://") && !majorCache.containsKey(it) }.chunked(20).forEach { chunk ->
+            runCatching {
+                val ids = chunk.joinToString(",") { it.substringAfterLast('/') }
+                val url = "https://metadata.provider.plex.tv/library/metadata/$ids".toHttpUrl()
+                http.get(url, session.clientInfo, token, ProviderResponse.serializer()).container.metadata
+            }.onSuccess { found ->
+                val byGuid = found.associateBy { it.guid }
+                chunk.forEach { g -> majorCache[g] = byGuid[g]?.isMajorRelease() ?: false }
+            }.onFailure { unknown += chunk }
+        }
+        return guids.filter { majorCache[it] ?: (it in unknown || !it.startsWith("plex://")) }.toSet()
+    }
+
+    private fun ProviderTitle.isMajorRelease() =
+        (revenue ?: 0) >= 50_000_000 || (budget ?: 0) >= 40_000_000 || (imdbRatingCount ?: 0) >= 50_000
+
+    /**
+     * How fast media comes from [server] to this device, in Mbps: reads a real movie file for up
+     * to 8 seconds. Remembered for the server, so movie pages can warn about files too big for it.
+     */
+    suspend fun speedTest(server: ActiveServer): Double {
+        val movieSections = sections(server).filter { it.type == "movie" }
+        val part = movieSections.firstNotNullOfOrNull { s ->
+            sectionItems(server, s.key, 0, 20, "addedAt:desc").metadata
+                .firstNotNullOfOrNull { it.media.firstOrNull()?.parts?.firstOrNull()?.takeIf { p -> (p.size ?: 0) > 300_000_000 } }
+        } ?: error("There's no large movie file on this server to test with.")
+        val (bytes, ms) = http.measureDownload(server.url(part.key), session.clientInfo, server.token, maxBytes = 600_000_000, maxMs = 8_000)
+        val mbps = bytes * 8.0 / 1_000_000 / (ms / 1000.0)
+        session.rememberSpeed(server.id, mbps)
+        return mbps
+    }
+
     /** Genres present in a library, for filtering. */
     suspend fun genres(server: ActiveServer, sectionKey: String): List<LibrarySection> =
-        server.container("/library/sections/$sectionKey/genre").directories
+        server.container("/library/sections/$sectionKey/genre").directories.also { genreCache["${server.id}/$sectionKey"] = it }
 
     suspend fun item(server: ActiveServer, ratingKey: String): PlexItem? =
         server.container("/library/metadata/$ratingKey", "includeImages" to 1, "includeMarkers" to 1)
@@ -121,6 +193,16 @@ class PlexLibrary(private val session: PlexSession) {
             http.send(server.url("/actions/removeFromContinueWatching", "ratingKey" to item.ratingKey), session.clientInfo, server.token, method = "PUT")
         }
         if ((item.viewCount ?: 0) > 0) markWatched(server, item.ratingKey) else markUnwatched(server, item.ratingKey)
+    }
+
+    /** Makes [streamId] the part's audio track for this account; Plex uses it when it converts. */
+    suspend fun selectAudioStream(server: ActiveServer, partId: Long, streamId: Long) {
+        http.send(
+            server.url("/library/parts/$partId", "audioStreamID" to streamId, "allParts" to 1),
+            session.clientInfo,
+            server.token,
+            method = "PUT",
+        )
     }
 
     suspend fun markUnwatched(server: ActiveServer, ratingKey: String) {

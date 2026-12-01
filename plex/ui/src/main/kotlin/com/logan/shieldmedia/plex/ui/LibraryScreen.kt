@@ -21,6 +21,7 @@ import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -77,7 +78,18 @@ class PlexLibraryViewModel(
         private set
     var error by mutableStateOf<String?>(null)
         private set
-    var genres by mutableStateOf<List<LibrarySection>>(emptyList())
+    // Loaded ahead when the app connects, so the filter bar is complete as soon as this opens.
+    var genres by mutableStateOf(env.library.cachedGenres(env.server, sectionKey).orEmpty())
+        private set
+    var collections by mutableStateOf(env.library.cachedCollections(env.server, sectionKey))
+        private set
+    /** Showing the library's collections instead of its titles. */
+    var showingCollections by mutableStateOf(false)
+        private set
+    /** The collection opened from [collections], and its titles once they arrive. */
+    var collection by mutableStateOf<PlexItem?>(null)
+        private set
+    var collectionItems by mutableStateOf<List<PlexItem>?>(null)
         private set
 
     var sort by mutableStateOf(defaultSort)
@@ -88,28 +100,74 @@ class PlexLibraryViewModel(
         private set
 
     val focus = FocusMemory()
+    // Each view keeps its own place: back from a collection lands on that collection's card.
+    val collectionsFocus = FocusMemory()
+    val collectionFocus = FocusMemory()
     private var loading: Job? = null
+    private var opening: Job? = null
 
     init {
         reload()
         viewModelScope.launch {
-            genres = runCatching { env.library.genres(env.server, sectionKey) }.getOrDefault(emptyList())
+            genres = runCatching { env.library.genres(env.server, sectionKey) }.getOrDefault(genres)
+        }
+        viewModelScope.launch {
+            collections = runCatching { env.library.collections(env.server, sectionKey) }.getOrDefault(collections ?: emptyList())
         }
     }
 
+    fun toggleCollections() {
+        opening?.cancel()
+        showingCollections = !showingCollections
+        collection = null
+        collectionItems = null
+        collectionsFocus.forget()
+    }
+
+    /** The collections stay on screen until its titles arrive, so focus never drops out of the grid. */
+    fun openCollection(value: PlexItem) {
+        if (opening?.isActive == true) return
+        opening = viewModelScope.launch {
+            val titles = runCatching { env.library.collectionItems(env.server, value.ratingKey) }.getOrDefault(emptyList())
+            collectionFocus.forget()
+            collectionItems = titles
+            collection = value
+        }
+    }
+
+    fun closeCollection() {
+        collection = null
+        collectionItems = null
+    }
+
+    /** Sort, genre and Unwatched apply to the whole library, so choosing one leaves collections. */
+    private fun leaveCollections() {
+        if (!showingCollections) return
+        opening?.cancel()
+        showingCollections = false
+        collection = null
+        collectionItems = null
+    }
+
     fun chooseSort(value: LibrarySort) {
+        leaveCollections()
         if (value == sort) return
         sort = value
         reload()
     }
 
     fun chooseGenre(value: LibrarySection?) {
+        leaveCollections()
         if (value == genre) return
         genre = value
         reload()
     }
 
     fun toggleUnwatched() {
+        if (showingCollections) {
+            leaveCollections()
+            if (unwatched) return
+        }
         unwatched = !unwatched
         reload()
     }
@@ -150,6 +208,22 @@ fun PlexLibraryScreen(env: PlexEnv, sectionKey: String, title: String, onOpen: (
     val genreFocus = remember { FocusRequester() }
     var returnTo by remember { mutableStateOf<FocusRequester?>(null) }
     val items = vm.items
+    // What the grid shows: the library, its collections, or one collection's titles.
+    val shown: List<PlexItem>? = when {
+        !vm.showingCollections -> items
+        vm.collection == null -> vm.collections
+        else -> vm.collectionItems
+    }
+    val memory = when {
+        !vm.showingCollections -> vm.focus
+        vm.collection == null -> vm.collectionsFocus
+        else -> vm.collectionFocus
+    }
+    val count = when {
+        !vm.showingCollections -> vm.total?.let { if (it == 1) "1 title" else "$it titles" }
+        vm.collection != null -> listOfNotNull(vm.collection?.title, vm.collectionItems?.size?.let { if (it == 1) "1 title" else "$it titles" }).joinToString("  ·  ")
+        else -> vm.collections?.size?.let { if (it == 1) "1 collection" else "$it collections" }
+    }
 
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
@@ -159,9 +233,9 @@ fun PlexLibraryScreen(env: PlexEnv, sectionKey: String, title: String, onOpen: (
                 horizontalArrangement = Arrangement.spacedBy(16.dp),
             ) {
                 Text(title, style = MaterialTheme.typography.headlineLarge, color = ShieldColors.OnSurface)
-                vm.total?.let {
+                count?.let {
                     Text(
-                        if (it == 1) "1 title" else "$it titles",
+                        it,
                         style = MaterialTheme.typography.bodyLarge,
                         color = ShieldColors.OnSurfaceMuted,
                         modifier = Modifier.padding(bottom = 6.dp),
@@ -181,26 +255,30 @@ fun PlexLibraryScreen(env: PlexEnv, sectionKey: String, title: String, onOpen: (
                     },
                     modifier = Modifier.focusRequester(sortFocus),
                 ) { Text("Sort: ${vm.sort.label}") }
-                if (vm.genres.isNotEmpty()) {
-                    ShieldChip(
-                        selected = vm.genre != null,
-                        onClick = {
-                            returnTo = genreFocus
-                            panel = LibraryPanel.Genre
-                        },
-                        modifier = Modifier.focusRequester(genreFocus),
-                    ) { Text(vm.genre?.title ?: "All genres") }
+                // Always there, so the bar never shifts as the genre list arrives.
+                ShieldChip(
+                    selected = vm.genre != null,
+                    onClick = {
+                        returnTo = genreFocus
+                        panel = LibraryPanel.Genre
+                    },
+                    modifier = Modifier.focusRequester(genreFocus),
+                ) { Text(vm.genre?.title ?: "All genres") }
+                ShieldChip(selected = vm.unwatched && !vm.showingCollections, onClick = { vm.toggleUnwatched() }) { Text("Unwatched") }
+                // Hidden once the library is known to have none (they load with the genres, ahead of time).
+                if (vm.collections?.isEmpty() != true || vm.showingCollections) {
+                    ShieldChip(selected = vm.showingCollections, onClick = { vm.toggleCollections() }) { Text("Collections") }
                 }
-                ShieldChip(selected = vm.unwatched, onClick = { vm.toggleUnwatched() }) { Text("Unwatched") }
             }
 
             when {
-                vm.error != null -> MessageState("Couldn't load this library", vm.error)
-                items == null -> SkeletonRow(modifier = Modifier.padding(top = 24.dp))
-                items.isEmpty() -> MessageState(
-                    "Nothing matches",
-                    "Try another genre or turn off Unwatched.",
-                )
+                vm.error != null && !vm.showingCollections -> MessageState("Couldn't load this library", vm.error)
+                shown == null -> SkeletonRow(modifier = Modifier.padding(top = 24.dp))
+                shown.isEmpty() -> when {
+                    !vm.showingCollections -> MessageState("Nothing matches", "Try another genre or turn off Unwatched.")
+                    vm.collection == null -> MessageState("No collections", "This library doesn't have any collections yet.")
+                    else -> MessageState("This collection is empty")
+                }
                 else -> {
                     LazyVerticalGrid(
                         columns = GridCells.Adaptive(118.dp),
@@ -208,21 +286,23 @@ fun PlexLibraryScreen(env: PlexEnv, sectionKey: String, title: String, onOpen: (
                         horizontalArrangement = Arrangement.spacedBy(Spacing.CardGap),
                         verticalArrangement = Arrangement.spacedBy(20.dp),
                     ) {
-                        itemsIndexed(items, key = { _, item -> item.ratingKey }) { index, item ->
+                        val pickingCollection = vm.showingCollections && vm.collection == null
+                        itemsIndexed(shown, key = { _, item -> item.ratingKey }) { index, item ->
                             PosterCard(
                                 title = item.title,
-                                subtitle = subtitleFor(item, vm.sort),
+                                subtitle = if (pickingCollection) item.childCount?.let { if (it == 1) "1 title" else "$it titles" } else subtitleFor(item, vm.sort),
                                 imageUrl = env.poster(item),
                                 progress = item.progress,
                                 badge = item.unwatchedCount?.toString(),
                                 modifier = Modifier.fillMaxWidth(),
-                                focusModifier = Modifier.focusMemory(vm.focus, item.ratingKey, isDefault = index == 0),
-                                onFocused = { if (index > items.size - 40) vm.loadMore() },
-                                onClick = { onOpen(item) },
+                                focusModifier = Modifier.focusMemory(memory, item.ratingKey, isDefault = index == 0),
+                                onFocused = { if (!vm.showingCollections && index > shown.size - 40) vm.loadMore() },
+                                onClick = { if (pickingCollection) vm.openCollection(item) else onOpen(item) },
                             )
                         }
                     }
-                    RestoreFocus(vm.focus, ready = panel == null)
+                    // Again whenever the grid switches between the library, collections and a collection.
+                    key(vm.showingCollections, vm.collection?.ratingKey) { RestoreFocus(memory, ready = panel == null) }
                 }
             }
         }
@@ -257,13 +337,15 @@ fun PlexLibraryScreen(env: PlexEnv, sectionKey: String, title: String, onOpen: (
                             panel = null
                         }
                     },
-                    emptyText = "No genres",
+                    emptyText = "Loading genres…",
                 )
             }
         }
     }
 
     if (panel != null) BackHandler { panel = null }
+    // Back from a collection's titles goes to the list of collections.
+    if (panel == null && vm.collection != null) BackHandler { vm.closeCollection() }
     // After the panel closes (and its exit animation ends), put focus back on the chip that opened it.
     LaunchedEffect(panel) {
         if (panel == null) {
@@ -277,7 +359,7 @@ fun PlexLibraryScreen(env: PlexEnv, sectionKey: String, title: String, onOpen: (
 
 /** The caption under each poster reflects the active sort, so the order makes sense. */
 private fun subtitleFor(item: PlexItem, sort: LibrarySort): String? = when (sort) {
-    LibrarySort.Rating -> item.audienceRating?.let { "★ %.1f".format(it) } ?: item.year?.toString()
+    LibrarySort.Rating -> item.scores().joinToString("  ").ifEmpty { null } ?: item.year?.toString()
     LibrarySort.Released -> item.originallyAvailableAt?.let(::prettyDate) ?: item.year?.toString()
     else -> item.year?.toString()
 }
