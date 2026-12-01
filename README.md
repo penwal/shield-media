@@ -2,8 +2,11 @@
 
 A Plex and live TV app, in two versions:
 
-- **Fire TV / Android TV**: for the NVIDIA Shield, Fire TV and other Android TV boxes.
-- **Windows**: for your PC.
+| 📺 Fire TV / Android TV | 🖥️ Windows |
+| :---: | :---: |
+| NVIDIA Shield, Fire TV and other Android TV boxes | Your PC |
+| **[⬇️ Download for Fire TV / Android TV](https://github.com/penwal/shield-media/releases/latest/download/PlexReforged-FireTV-Android.apk)** | **[⬇️ Download for Windows](https://github.com/penwal/shield-media/releases/latest/download/PlexReforged-Windows.msi)** |
+| [How to install](#install-on-a-shield-or-other-android-tv-box) | [How to install](#install-on-windows) |
 
 Both do the same things:
 
@@ -13,7 +16,7 @@ Both do the same things:
 
 The app doesn't include any content or IPTV service. You sign in with your own Plex account and add your own provider. It's an independent app, not made by or affiliated with Plex.
 
-Downloads for both are on the [Releases page](https://github.com/penwal/shield-media/releases/latest).
+Every version is also on the [Releases page](https://github.com/penwal/shield-media/releases/latest).
 
 ## Install on a Shield or other Android TV box
 
@@ -37,7 +40,7 @@ Downloads for both are on the [Releases page](https://github.com/penwal/shield-m
 
 ## Install on Windows
 
-1. Download **PlexReforged-Windows.msi** from the [Releases page](https://github.com/penwal/shield-media/releases/latest) and run it.
+1. [Download **PlexReforged-Windows.msi**](https://github.com/penwal/shield-media/releases/latest/download/PlexReforged-Windows.msi) and run it.
 2. Windows may say it "protected your PC" (the installer isn't signed). Click **More info**, then **Run anyway**.
 3. Open **Plex Reforged** from the Start menu or the desktop. It shows a code; go to **plex.tv/link** and enter it.
 
