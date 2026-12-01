@@ -1,5 +1,6 @@
 package com.logan.shieldmedia.plex
 
+import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
@@ -44,6 +45,22 @@ class PlexSession(okHttp: OkHttpClient) {
     lateinit var clientInfo: PlexClientInfo
         private set
 
+    private val _speedMbps = MutableStateFlow<Double?>(null)
+    /** The last speed test to the connected server, in Mbps; null if it was never tested. */
+    val speedMbps: StateFlow<Double?> = _speedMbps.asStateFlow()
+
+    /** The signed-in account's token, for Plex's online services (not a server's). */
+    internal suspend fun accountToken(): String? = store.data.first()[Keys.AuthToken]
+
+    internal suspend fun rememberSpeed(serverId: String, mbps: Double) {
+        store.edit { it[floatPreferencesKey("speed_$serverId")] = mbps.toFloat() }
+        _speedMbps.value = mbps
+    }
+
+    private suspend fun loadSpeed(serverId: String) {
+        _speedMbps.value = store.data.first()[floatPreferencesKey("speed_$serverId")]?.toDouble()
+    }
+
     private object Keys {
         val ClientId = stringPreferencesKey("client_id")
         val AuthToken = stringPreferencesKey("auth_token")
@@ -74,6 +91,7 @@ class PlexSession(okHttp: OkHttpClient) {
         if (saved != null && isLanAddress(saved.baseUrl) &&
             http.ping("${saved.baseUrl}/identity".toHttpUrl(), clientInfo, saved.token, probeClient)
         ) {
+            loadSpeed(saved.id)
             _state.value = PlexState.Ready(saved)
             return
         }
@@ -199,6 +217,7 @@ class PlexSession(okHttp: OkHttpClient) {
             it[Keys.ServerToken] = server.token
             it[Keys.ServerOwned] = server.owned
         }
+        loadSpeed(server.id)
         _state.value = PlexState.Ready(server)
     }
 

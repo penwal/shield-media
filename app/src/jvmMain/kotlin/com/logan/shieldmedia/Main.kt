@@ -84,7 +84,7 @@ fun main() {
         Window(
             onCloseRequest = ::exitApplication,
             state = state,
-            title = "Shield Media",
+            title = "Plex Reforged",
             icon = painterResource(Res.drawable.app_icon),
             onPreviewKeyEvent = { e ->
                 if (e.key == Key.Tab || e.key == Key.DirectionUp || e.key == Key.DirectionDown ||

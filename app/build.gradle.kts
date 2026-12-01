@@ -49,8 +49,8 @@ compose.desktop {
         jvmArgs += listOf("-Xmx2g", "-Dsun.java2d.uiScale.enabled=true")
         nativeDistributions {
             targetFormats(TargetFormat.Msi, TargetFormat.Exe)
-            packageName = "Shield Media"
-            packageVersion = "1.1.2"
+            packageName = "Plex Reforged"
+            packageVersion = "1.2.0"
             description = "Plex and live TV for Windows"
             vendor = "Logan"
             // libmpv (the video engine) ships next to the app; see native/README.
@@ -58,7 +58,7 @@ compose.desktop {
             modules("java.sql", "java.naming", "jdk.unsupported")
             windows {
                 menu = true
-                menuGroup = "Shield Media"
+                menuGroup = "Plex Reforged"
                 shortcut = true
                 dirChooser = true
                 perUserInstall = true

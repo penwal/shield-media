@@ -17,6 +17,8 @@ data class PlayerSettings(
     val audioLanguage: AudioLanguage = AudioLanguage.English,
     val liveBuffer: LiveBuffer = LiveBuffer.Balanced,
     val uiSize: UiSize = UiSize.Standard,
+    /** Home's movie rows keep to major releases; the Movies section still shows everything. */
+    val homeMajorTitles: Boolean = false,
 )
 
 /** Overall interface size, on top of Windows' own display scaling. */
@@ -54,6 +56,7 @@ class SettingsRepository {
         val AudioLanguageKey = intPreferencesKey("audio_language")
         val LiveBufferKey = intPreferencesKey("live_buffer")
         val UiSizeKey = intPreferencesKey("ui_size")
+        val HomeMajorTitles = booleanPreferencesKey("home_major_titles")
     }
 
     val playerSettings: Flow<PlayerSettings> = store.data.map { p ->
@@ -64,6 +67,7 @@ class SettingsRepository {
             audioLanguage = AudioLanguage.entries.getOrNull(p[Keys.AudioLanguageKey] ?: -1) ?: AudioLanguage.English,
             liveBuffer = LiveBuffer.entries.getOrNull(p[Keys.LiveBufferKey] ?: -1) ?: LiveBuffer.Balanced,
             uiSize = UiSize.entries.getOrNull(p[Keys.UiSizeKey] ?: -1) ?: UiSize.Standard,
+            homeMajorTitles = p[Keys.HomeMajorTitles] ?: false,
         )
     }
 
@@ -81,6 +85,10 @@ class SettingsRepository {
 
     suspend fun setShowStatsOverlay(value: Boolean) {
         store.edit { it[Keys.StatsOverlay] = value }
+    }
+
+    suspend fun setHomeMajorTitles(value: Boolean) {
+        store.edit { it[Keys.HomeMajorTitles] = value }
     }
 
     suspend fun setAudioLanguage(value: AudioLanguage) {

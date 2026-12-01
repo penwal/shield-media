@@ -1,5 +1,7 @@
 package com.logan.shieldmedia.screens
 
+import com.logan.shieldmedia.plex.ActiveServer
+import com.logan.shieldmedia.plex.PlexLibrary
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -57,6 +59,7 @@ fun PlaceholderScreen(title: String, subtitle: String) {
 fun SettingsScreen(
     repository: SettingsRepository,
     plexSession: PlexSession,
+    plexLibrary: PlexLibrary,
     onPlexSignIn: () -> Unit,
     onPlexProfiles: () -> Unit,
     onOpenIptvSources: () -> Unit,
@@ -103,6 +106,7 @@ fun SettingsScreen(
                                 supportingContent = { Text(listOfNotNull(plexUser, "Select to switch servers").joinToString("  ·  ")) },
                             )
                         }
+                        item { SpeedTestRow(plexLibrary, s.server) }
                         item {
                             ShieldListItem(
                                 selected = false,
@@ -198,6 +202,12 @@ fun SettingsScreen(
                     )
                 }
 
+                item {
+                    SettingRow("Home shows major titles only (big releases; Movies still lists everything)", settings.homeMajorTitles) {
+                        scope.launch { repository.setHomeMajorTitles(it) }
+                    }
+                }
+
                 item { SectionLabel("Playback") }
                 item {
                     ShieldListItem(
@@ -240,7 +250,7 @@ fun SettingsScreen(
                     ShieldListItem(
                         selected = false,
                         onClick = {},
-                        headlineContent = { Text("Shield Media for Windows 1.1.1") },
+                        headlineContent = { Text("Plex Reforged for Windows 1.2.0") },
                         supportingContent = { Text("Shortcuts while watching: Space play/pause, ← → skip, ↑ ↓ volume, F full screen, M mute, S skip intro, Esc back") },
                     )
                 }
@@ -311,4 +321,56 @@ private fun SettingRow(label: String, checked: Boolean, onChange: (Boolean) -> U
             )
         },
     )
+}
+
+/**
+ * Measures how fast movies come from the Plex server to this PC, and what that means for which
+ * files will play smoothly. Movie pages warn about files bigger than the result.
+ */
+@Composable
+private fun SpeedTestRow(library: PlexLibrary, server: ActiveServer) {
+    val scope = rememberCoroutineScope()
+    val last by library.speedMbps.collectAsState()
+    var testing by remember { mutableStateOf(false) }
+    var problem by remember { mutableStateOf<String?>(null) }
+    ShieldListItem(
+        selected = false,
+        onClick = {
+            if (testing) return@ShieldListItem
+            testing = true
+            problem = null
+            scope.launch {
+                runCatching { library.speedTest(server) }.onFailure { problem = it.message ?: "The test didn't finish." }
+                testing = false
+            }
+        },
+        headlineContent = {
+            Text(
+                when {
+                    testing -> "Testing connection to ${server.name}…"
+                    last != null -> "Connection to ${server.name}: %.0f Mbps".format(last)
+                    else -> "Test connection speed to ${server.name}"
+                },
+            )
+        },
+        supportingContent = {
+            Text(
+                when {
+                    testing -> "Downloading part of a movie for a few seconds"
+                    problem != null -> "Couldn't test: $problem"
+                    last != null -> "${speedVerdict(last!!)}. Click to test again."
+                    else -> "Shows which movies will play smoothly from your server"
+                },
+            )
+        },
+    )
+}
+
+/** Typical bitrates: 1080p 8-20 Mbps, 4K streaming copies 25-40, 4K remuxes 60-80+. */
+private fun speedVerdict(mbps: Double): String = when {
+    mbps >= 100 -> "Plays everything, including 4K remuxes"
+    mbps >= 60 -> "Plays almost everything; the biggest 4K remuxes (80+ Mbps) may buffer"
+    mbps >= 25 -> "Fine for 1080p and most 4K; 4K remuxes (60-80 Mbps) may buffer"
+    mbps >= 10 -> "Fine for 1080p; 4K files may buffer"
+    else -> "HD files may buffer at this speed"
 }

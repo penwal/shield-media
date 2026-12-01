@@ -72,12 +72,12 @@ data class Download(
 }
 
 /**
- * Saves original files from Plex for offline viewing, one at a time, into Videos\Shield Media.
+ * Saves original files from Plex for offline viewing, one at a time, into Videos\Plex Reforged.
  * An interrupted download picks up where it stopped (HTTP range). The list lives in a small JSON
  * file next to the app's other data, so the Downloads screen works with no server at all.
  */
 class DownloadManager(okHttp: OkHttpClient, private val session: PlexSession, private val library: PlexLibrary) {
-    val folder: File = File(System.getProperty("user.home"), "Videos/Shield Media").apply { mkdirs() }
+    val folder: File = File(System.getProperty("user.home"), "Videos/Plex Reforged").apply { mkdirs() }
     private val posters = File(AppDirs.data, "downloads").apply { mkdirs() }
     private val indexFile = File(AppDirs.data, "downloads.json")
     // Big files over slow links: give reads plenty of time.

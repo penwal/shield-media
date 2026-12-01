@@ -129,7 +129,7 @@ private fun Brand() {
             drawPath(path, ShieldColors.Accent)
         }
         Column {
-            Text("Shield Media", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = ShieldColors.OnSurface)
+            Text("Plex Reforged", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = ShieldColors.OnSurface)
             Text("PLEX · LIVE TV", style = MaterialTheme.typography.labelSmall, color = ShieldColors.OnSurfaceFaint)
         }
     }

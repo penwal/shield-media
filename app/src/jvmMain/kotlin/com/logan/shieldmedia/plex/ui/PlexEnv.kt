@@ -103,13 +103,33 @@ internal fun formatTimestamp(ms: Long): String {
     return if (h > 0) "%d:%02d:%02d".format(h, m, s) else "%d:%02d".format(m, s)
 }
 
-/** "2019 · 2h 14m · ★ 8.1" — the quiet facts line under a title. */
-internal fun PlexItem.factsLine(): String = listOfNotNull(
-    if (type == "episode") listOfNotNull(episodeLabel, originallyAvailableAt?.take(4)).joinToString(" · ") else year?.toString(),
-    duration?.takeIf { type != "show" }?.let(::formatDuration),
-    childCount?.takeIf { type == "show" }?.let { if (it == 1) "1 season" else "$it seasons" },
-    audienceRating?.let { "★ %.1f".format(it) },
-).filter { it.isNotBlank() }.joinToString("  ·  ")
+/** "2019 · 2h 14m · 🍅 92% · 🍿 85%" — the quiet facts line under a title. */
+internal fun PlexItem.factsLine(): String = (
+    listOfNotNull(
+        if (type == "episode") listOfNotNull(episodeLabel, originallyAvailableAt?.take(4)).joinToString(" · ") else year?.toString(),
+        duration?.takeIf { type != "show" }?.let(::formatDuration),
+        childCount?.takeIf { type == "show" }?.let { if (it == 1) "1 season" else "$it seasons" },
+    ) + scores()
+    ).filter { it.isNotBlank() }.joinToString("  ·  ")
+
+/**
+ * Rotten Tomatoes first: the critics' Tomatometer (🍅) and the audience score (🍿), as Plex
+ * stores them when a library's ratings come from Rotten Tomatoes. Without those, the IMDb
+ * rating (★ 7.3), or whatever single score the server has.
+ */
+internal fun PlexItem.scores(): List<String> {
+    fun fromRt(image: String?) = image?.startsWith("rottentomatoes://") == true
+    val tomatometer = rating?.takeIf { fromRt(ratingImage) }
+    val popcorn = audienceRating?.takeIf { fromRt(audienceRatingImage) }
+    if (tomatometer != null || popcorn != null) {
+        return listOfNotNull(tomatometer?.let { "🍅 ${percent(it)}" }, popcorn?.let { "🍿 ${percent(it)}" })
+    }
+    val imdb = ratings.firstOrNull { it.image.startsWith("imdb://") }?.value
+        ?: audienceRating?.takeIf { audienceRatingImage?.startsWith("imdb://") == true }
+    return listOfNotNull((imdb ?: audienceRating ?: rating)?.let { "★ %.1f".format(it) })
+}
+
+private fun percent(outOfTen: Double) = "${(outOfTen * 10).toInt()}%"
 
 /** Tech badges from the primary file: 4K, DOLBY VISION / HDR10, ATMOS / TRUEHD 7.1, CC. */
 internal fun PlexItem.specBadges(): List<String> {

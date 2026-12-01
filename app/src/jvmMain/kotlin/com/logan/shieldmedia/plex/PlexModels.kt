@@ -106,6 +106,8 @@ data class PlexHub(
 @Serializable
 data class PlexItem(
     val ratingKey: String = "",
+    /** Plex's own id for the title across servers, e.g. "plex://movie/5d77..." (its online metadata). */
+    val guid: String? = null,
     val key: String = "",
     val type: String = "",
     val subtype: String? = null,
@@ -133,9 +135,15 @@ data class PlexItem(
     val childCount: Int? = null,
     val contentRating: String? = null,
     val audienceRating: Double? = null,
+    /** Where [audienceRating] comes from, e.g. "rottentomatoes://image.rating.upright" or "imdb://image.rating". */
+    val audienceRatingImage: String? = null,
+    /** The critics' score (0-10), with its source in [ratingImage] (Rotten Tomatoes: ripe/rotten). */
     val rating: Double? = null,
+    val ratingImage: String? = null,
     val studio: String? = null,
     val originallyAvailableAt: String? = null,
+    /** When it was added to the library (epoch seconds). */
+    val addedAt: Long? = null,
     /** Which library it's from (hubs that mix libraries, like Continue Watching, include it). */
     val librarySectionTitle: String? = null,
     /** A number in Plex's JSON; kept loose so a string form can't break parsing. */
@@ -146,6 +154,8 @@ data class PlexItem(
     @SerialName("Media") val media: List<PlexMedia> = emptyList(),
     @SerialName("Image") val images: List<PlexImage> = emptyList(),
     @SerialName("Marker") val markers: List<PlexMarker> = emptyList(),
+    /** Every score the server has (IMDb, TMDB, Rotten Tomatoes...), on single-item requests. */
+    @SerialName("Rating") val ratings: List<PlexRating> = emptyList(),
 ) {
     val isWatched: Boolean
         get() = if (leafCount != null) (viewedLeafCount ?: 0) >= leafCount else (viewCount ?: 0) > 0
@@ -173,6 +183,25 @@ data class PlexItem(
 
 @Serializable
 data class PlexTag(val tag: String)
+
+/** A title in Plex's online metadata (metadata.provider.plex.tv): just what spots a major release. */
+@Serializable
+data class ProviderTitle(
+    val guid: String? = null,
+    val budget: Long? = null,
+    val revenue: Long? = null,
+    val imdbRatingCount: Long? = null,
+)
+
+@Serializable
+data class ProviderResponse(@SerialName("MediaContainer") val container: ProviderContainer)
+
+@Serializable
+data class ProviderContainer(@SerialName("Metadata") val metadata: List<ProviderTitle> = emptyList())
+
+/** One score: [image] names the source ("imdb://image.rating"), [value] is out of 10. */
+@Serializable
+data class PlexRating(val image: String = "", val value: Double = 0.0, val type: String? = null)
 
 @Serializable
 data class PlexRole(val tag: String, val role: String? = null, val thumb: String? = null)

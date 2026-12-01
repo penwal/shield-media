@@ -16,7 +16,7 @@ class PlexException(val code: Int, message: String) : Exception(message) {
 /** Identity Plex wants on every request; it is how the device shows up under "Authorized Devices". */
 data class PlexClientInfo(
     val clientId: String,
-    val product: String = "Shield Media",
+    val product: String = "Plex Reforged",
     val version: String = "1.0.0",
 )
 
@@ -67,6 +67,36 @@ internal class PlexHttp(private val client: OkHttpClient) {
     /** Plex identity headers as query parameters, for URLs handed to the player. */
     fun identityQuery(info: PlexClientInfo): Map<String, String> =
         headers(info, null).filterKeys { it.startsWith("X-Plex-") }
+
+    /**
+     * Reads [url] for up to [maxMs] or [maxBytes], whichever comes first, and returns the bytes
+     * read and the time taken. The first megabyte is left out, so connection setup doesn't count.
+     */
+    suspend fun measureDownload(url: HttpUrl, info: PlexClientInfo, token: String?, maxBytes: Long, maxMs: Long): Pair<Long, Long> =
+        withContext(Dispatchers.IO) {
+            val request = Request.Builder().url(url).apply { headers(info, token).forEach { (k, v) -> header(k, v) } }.build()
+            client.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) throw PlexException(response.code, "HTTP ${response.code} for ${url.encodedPath}")
+                val input = response.body.byteStream()
+                val buffer = ByteArray(256 * 1024)
+                var warmup = 0L
+                var start = 0L
+                var total = 0L
+                while (true) {
+                    val n = input.read(buffer)
+                    if (n < 0) break
+                    if (start == 0L) {
+                        warmup += n
+                        if (warmup >= 1_000_000) start = System.nanoTime()
+                        continue
+                    }
+                    total += n
+                    if (total >= maxBytes || (System.nanoTime() - start) / 1_000_000 >= maxMs) break
+                }
+                if (start == 0L) throw PlexException(0, "The test file was too small to measure.")
+                total to ((System.nanoTime() - start) / 1_000_000).coerceAtLeast(1)
+            }
+        }
 
     /** Returns true if the server answers at all; used to pick a working connection. */
     suspend fun ping(url: HttpUrl, info: PlexClientInfo, token: String?, client: OkHttpClient): Boolean =

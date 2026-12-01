@@ -6,7 +6,10 @@ import androidx.datastore.preferences.core.Preferences
 import okio.Path.Companion.toOkioPath
 import java.io.File
 
-/** Where the app keeps its settings, sign-ins, TV guide and caches: %APPDATA%\Shield Media. */
+/**
+ * Where the app keeps its settings, sign-ins, TV guide and caches: %APPDATA%\Shield Media. The
+ * folder keeps the app's old name, so everything carries over from before it was Plex Reforged.
+ */
 object AppDirs {
     val data: File by lazy {
         val base = System.getenv("APPDATA")?.let(::File) ?: File(System.getProperty("user.home"), ".shieldmedia")
