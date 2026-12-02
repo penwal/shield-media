@@ -250,7 +250,7 @@ fun SettingsScreen(
                     ShieldListItem(
                         selected = false,
                         onClick = {},
-                        headlineContent = { Text("Plex Reforged for Windows 1.2.0") },
+                        headlineContent = { Text("Plex Reforged for Windows ${com.logan.shieldmedia.platform.APP_VERSION}") },
                         supportingContent = { Text("Shortcuts while watching: Space play/pause, ← → skip, ↑ ↓ volume, F full screen, M mute, S skip intro, Esc back") },
                     )
                 }

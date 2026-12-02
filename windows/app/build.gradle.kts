@@ -34,6 +34,9 @@ kotlin {
             implementation(libs.kxml2)
             implementation(libs.jna)
             implementation(libs.jna.platform)
+            // Watch together: Open Watch Party keeps players in different homes in step.
+            implementation(libs.openwatchparty)
+            implementation(libs.ktor.client.okhttp)
         }
     }
 }

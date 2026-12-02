@@ -154,6 +154,22 @@ class PlexSession(okHttp: OkHttpClient) {
         return true
     }
 
+    /** The account's Plex friends. Empty when signed out or plex.tv can't be reached. */
+    suspend fun friends(): List<PlexFriend> {
+        val prefs = store.data.first()
+        val token = prefs[Keys.AccountToken] ?: prefs[Keys.AuthToken] ?: return emptyList()
+        // plex.tv's own friends page asks this service; the old /api/v2/friends is gone (HTTP 410).
+        val query = """{"query":"query GetAllFriends { allFriendsV2 { user { id username displayName avatar } } }","operationName":"GetAllFriends"}"""
+        return runCatching {
+            http.postJson("https://community.plex.tv/api".toHttpUrl(), clientInfo, token, query, FriendsResponse.serializer())
+                .data?.allFriendsV2.orEmpty()
+                .mapNotNull { it.user }
+                .filter { it.id.isNotBlank() }
+                .map { PlexFriend(uuid = it.id, title = it.displayName?.takeIf(String::isNotBlank), username = it.username?.takeIf(String::isNotBlank), thumb = it.avatar) }
+        }.onFailure { com.logan.shieldmedia.platform.Log.w("PlexSession", "Couldn't load Plex friends", it) }
+            .getOrDefault(emptyList())
+    }
+
     suspend fun user(): PlexUser? {
         val token = store.data.first()[Keys.AuthToken] ?: return null
         return runCatching {

@@ -69,7 +69,10 @@ import com.logan.shieldmedia.player.mpv.MpvPlayer
 import com.logan.shieldmedia.player.mpv.VideoOverlay
 import com.logan.shieldmedia.player.mpv.VideoSurface
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 private enum class TrackPanel { Audio, Subtitles, Settings }
 private enum class SubtitleSize(val label: String, val scale: Double) {
@@ -103,6 +106,8 @@ fun PlayerScreen(
     session: PlaybackSession? = null,
     /** Start with the controls hidden, full screen, like a cinema. */
     theater: Boolean = false,
+    /** Watching together: play, pause and seek go through the room, which moves this player. */
+    sync: PlayerSync? = null,
 ) {
     val player = remember { MpvPlayer(config.mpvOptions(), rtxUpscale = config.rtxUpscaling) }
     val scope = rememberCoroutineScope()
@@ -155,26 +160,43 @@ fun PlayerScreen(
     suspend fun convertedUri(atMs: Long): String? =
         if (quality.isOriginal) session?.fallbackUri(atMs) else session?.streamUri(quality, atMs)
 
+    /** When watching together, a reload keeps the room's paused state instead of starting to play. */
+    fun keepPaused() = sync != null && player.paused.value
+
     /** Starts the converted stream again at [atMs] (after a seek back, or with other audio). */
     suspend fun restartConverted(atMs: Long) {
         val restarted = convertedUri(atMs) ?: return
         timelineOffsetMs = atMs
         currentUri = restarted
         stallGraceUntil = System.currentTimeMillis() + STALL_GRACE_MS
-        player.load(restarted)
+        player.load(restarted, startPaused = keepPaused())
     }
 
     /**
-     * Seeks to [fileMs] on the file's timeline. A converted stream only covers from where it was
-     * started, so going back before that asks the server to start it again from there.
+     * Moves this player to [fileMs] on the file's timeline. A converted stream only covers from
+     * where it was started, so going back before that asks the server to start it again from there.
      */
-    fun seekToFile(fileMs: Long) {
+    fun moveTo(fileMs: Long) {
         val target = fileMs.coerceAtLeast(0)
         if (target >= timelineOffsetMs) {
             player.seekTo(target - timelineOffsetMs)
             return
         }
         scope.launch { restartConverted(target) }
+    }
+
+    /** The viewer's seek: together, it goes to the room (which then moves everyone). */
+    fun seekToFile(fileMs: Long) {
+        if (sync?.active == true) sync.seek(fileMs.coerceAtLeast(0)) else moveTo(fileMs)
+    }
+
+    /** The viewer's play/pause: together, it goes to the room. */
+    fun togglePause() {
+        when {
+            sync?.active != true -> player.togglePause()
+            player.paused.value -> sync.play()
+            else -> sync.pause()
+        }
     }
 
     /** Going from the file to a converted stream: keep the audio track that was playing. */
@@ -205,11 +227,11 @@ fun PlayerScreen(
             if (q.isOriginal) {
                 timelineOffsetMs = 0
                 label = sourceLabel
-                player.load(next, resumeAt)
+                player.load(next, resumeAt, startPaused = keepPaused())
             } else {
                 timelineOffsetMs = resumeAt
                 label = "Converted by Plex · ${q.label}"
-                player.load(next)
+                player.load(next, startPaused = keepPaused())
             }
             if (automatic) notice = "Switched to ${q.label} to stop buffering"
         }
@@ -234,7 +256,7 @@ fun PlayerScreen(
             stallGraceUntil = System.currentTimeMillis() + STALL_GRACE_MS
             label = "Transcoding · converted by Plex"
             currentUri = fallback
-            player.load(fallback)
+            player.load(fallback, startPaused = keepPaused())
         }
         return true
     }
@@ -247,17 +269,55 @@ fun PlayerScreen(
     }
 
     DisposableEffect(player) {
-        player.load(uri, startPositionMs)
+        // Together, the room says when to start playing.
+        player.load(uri, startPositionMs, startPaused = sync != null)
         onDispose {
+            sync?.detach()
             session?.report(PlaybackReport.Stopped, filePosition(), fileDuration())
             player.release()
         }
     }
 
+    // Watching together: once the file is open, the room drives this player.
+    if (sync != null) {
+        val synced = remember(player) {
+            object : SyncedPlayer {
+                override val positionMs: Long get() = filePosition()
+                override val durationMs: Long? get() = fileDuration().takeIf { it > 0 }
+                override val paused: Boolean get() = player.paused.value
+                override val buffering: Boolean get() = player.loaded.value && player.buffering.value
+                override val ready: Boolean get() = player.loaded.value
+                override suspend fun play() = player.play()
+                override suspend fun pause() = player.pause()
+                override suspend fun setRate(rate: Double) = player.setProperty("speed", rate.toString())
+                override suspend fun seek(positionMs: Long) {
+                    moveTo(positionMs)
+                    // Returns once it has landed (or a restarted stream is open again).
+                    withTimeoutOrNull(10_000) {
+                        delay(60)
+                        while (!player.loaded.value || player.getProperty("seeking") == "yes") delay(60)
+                    }
+                }
+            }
+        }
+        LaunchedEffect(player, sync) {
+            player.loaded.first { it }
+            sync.attach(synced)
+        }
+        LaunchedEffect(player, sync) {
+            combine(player.paused, player.buffering, player.loaded) { a, b, c -> Triple(a, b, c) }.collect { sync.changed() }
+        }
+        LaunchedEffect(sync) { sync.notices.collect { notice = it } }
+    }
+    val togetherLabel = sync?.label?.collectAsState()?.value
+
     LaunchedEffect(player) {
         player.ended.collect { end ->
             when (end) {
-                MpvEnd.Finished -> if (session != null) {
+                // Together, a guest stays at the end: the host moves the room on.
+                MpvEnd.Finished -> if (sync?.active == true && !sync.canAdvance) {
+                    Unit
+                } else if (session != null) {
                     // Finished: roll into the next episode, or go back to where playback started.
                     if (upNext != null && !upNextDismissed) session.playUpNext() else onExit()
                 } else {
@@ -269,7 +329,7 @@ fun PlayerScreen(
                         networkRetries++
                         val at = player.position.value
                         delay(1_500L * networkRetries)
-                        player.load(currentUri, at)
+                        player.load(currentUri, at, startPaused = keepPaused())
                     }
                     tryFallback(end.message) -> Unit
                     else -> error = end.message
@@ -334,7 +394,7 @@ fun PlayerScreen(
         (creditsStart != null && filePos >= creditsStart) || (creditsStart == null && fileDur - filePos <= 30_000)
         )
     LaunchedEffect(fileDur > 0 && fileDur - filePos < 4 * 60_000) {
-        if (session != null && !upNextRequested && fileDur > 0 && fileDur - filePos < 4 * 60_000) {
+        if (session != null && sync?.canAdvance != false && !upNextRequested && fileDur > 0 && fileDur - filePos < 4 * 60_000) {
             upNextRequested = true
             upNext = session.loadUpNext()
         }
@@ -381,7 +441,7 @@ fun PlayerScreen(
         if (event.type != KeyEventType.KeyDown) return false
         lastInteraction = System.nanoTime()
         when (event.key) {
-            Key.Spacebar, Key.K, Key.MediaPlayPause -> { player.togglePause(); showOsd() }
+            Key.Spacebar, Key.K, Key.MediaPlayPause -> { togglePause(); showOsd() }
             Key.DirectionLeft, Key.J -> seekBy(-SEEK_BACK_MS)
             Key.DirectionRight, Key.L -> seekBy(SEEK_FORWARD_MS)
             Key.DirectionUp -> { volume = (volume + 5).coerceAtMost(100); muted = false; showOsd() }
@@ -409,7 +469,7 @@ fun PlayerScreen(
                     detectTapGestures(
                         onTap = {
                             if (panel != null) panel = null else {
-                                player.togglePause()
+                                togglePause()
                                 showOsd()
                             }
                         },
@@ -440,6 +500,7 @@ fun PlayerScreen(
                 Osd(
                     title = title,
                     sourceLabel = label,
+                    together = togetherLabel,
                     paused = paused,
                     // The file's own timeline, so a converted stream still shows the whole film.
                     position = position + timelineOffsetMs,
@@ -449,7 +510,7 @@ fun PlayerScreen(
                     muted = muted,
                     fullscreen = window.isFullscreen,
                     onBack = onExit,
-                    onTogglePlay = { player.togglePause() },
+                    onTogglePlay = { togglePause() },
                     onSeek = { seekToFile(it) },
                     onSeekBack = { seekBy(-SEEK_BACK_MS) },
                     onSeekForward = { seekBy(SEEK_FORWARD_MS) },
@@ -577,6 +638,7 @@ fun PlayerScreen(
 private fun Osd(
     title: String,
     sourceLabel: String?,
+    together: String?,
     paused: Boolean,
     position: Long,
     duration: Long,
@@ -614,6 +676,17 @@ private fun Osd(
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold, color = Color.White)
                 if (sourceLabel != null) SpecBadge(sourceLabel)
+            }
+            Spacer(Modifier.weight(1f))
+            if (together != null) {
+                Text(
+                    together,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = ShieldColors.Accent,
+                    modifier = Modifier
+                        .background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(50))
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                )
             }
         }
 

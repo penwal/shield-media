@@ -15,6 +15,7 @@ import com.logan.shieldmedia.resources.ic_check
 import com.logan.shieldmedia.resources.ic_clapperboard
 import com.logan.shieldmedia.resources.ic_disc_3
 import com.logan.shieldmedia.resources.ic_download
+import com.logan.shieldmedia.resources.ic_users
 import com.logan.shieldmedia.resources.ic_film
 import com.logan.shieldmedia.resources.ic_heart
 import com.logan.shieldmedia.resources.ic_house
@@ -56,6 +57,7 @@ object ShieldIcons {
     val Channels = Res.drawable.ic_list_video
     val Disc = Res.drawable.ic_disc_3
     val Download = Res.drawable.ic_download
+    val Together = Res.drawable.ic_users
 }
 
 @Composable

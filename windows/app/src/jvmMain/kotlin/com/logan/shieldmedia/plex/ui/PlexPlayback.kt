@@ -5,6 +5,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -25,6 +28,7 @@ import com.logan.shieldmedia.player.SkipMarker
 import com.logan.shieldmedia.player.StreamQuality
 import com.logan.shieldmedia.player.TrackOption
 import com.logan.shieldmedia.player.UpNext
+import com.logan.shieldmedia.together.LocalWatchTogether
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -162,6 +166,28 @@ fun PlexPlayerRoute(
     var currentKey by remember { mutableStateOf(ratingKey) }
     var startFromBeginning by remember { mutableStateOf(fromStart) }
 
+    // Watching together as a guest: when the host moves on (the next episode, another film), so
+    // does this player. Only changes count, so a guest's own pick isn't swapped straight away.
+    val together = LocalWatchTogether.current
+    if (together != null) {
+        val roomKey by together.guestChoice.collectAsState()
+        var lastRoomKey by remember { mutableStateOf(together.guestChoice.value) }
+        LaunchedEffect(roomKey) {
+            val k = roomKey
+            if (k != lastRoomKey) {
+                lastRoomKey = k
+                if (k != null && k != currentKey) {
+                    startFromBeginning = false
+                    currentKey = k
+                }
+            }
+        }
+        DisposableEffect(together) {
+            together.playerOpen = true
+            onDispose { together.playerOpen = false }
+        }
+    }
+
     key(currentKey) {
         val item by produceState<Result<PlexItem>?>(null, currentKey) {
             value = runCatching { env.library.item(env.server, currentKey) ?: error("This item is no longer on the server.") }
@@ -182,15 +208,22 @@ fun PlexPlayerRoute(
                             currentKey = nextItem.ratingKey
                         }
                     }
+                    val ownStart = if (startFromBeginning) 0L else plexItem.viewOffset ?: 0L
+                    // Together: a host's pick becomes the room's; a guest opens where the room is.
+                    val sync = remember(plexItem) { together?.syncFor(env.server, plexItem, ownStart) }
+                    val startAt = remember(plexItem) {
+                        if (sync != null && !sync.canAdvance) sync.roomPositionMs() ?: ownStart else ownStart
+                    }
                     PlayerScreen(
                         uri = env.library.directPlayUrl(env.server, part),
                         title = plexItem.playerTitle(),
                         config = config,
                         onExit = onExit,
-                        startPositionMs = if (startFromBeginning) 0L else plexItem.viewOffset ?: 0L,
+                        startPositionMs = startAt,
                         sourceLabel = "Direct Play · Original",
                         session = session,
                         theater = theater,
+                        sync = sync,
                     )
                 }
             }

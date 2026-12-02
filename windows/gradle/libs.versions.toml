@@ -12,6 +12,8 @@ kotlinxSerialization = "1.12.0"
 sqlite = "3.54.1.0"
 kxml = "2.3.0"
 jna = "5.19.1"
+openwatchparty = "1.1.2"
+ktor = "3.6.0"
 
 [libraries]
 compose-icons-extended = { module = "org.jetbrains.compose.material:material-icons-extended", version.ref = "composeIcons" }
@@ -27,6 +29,8 @@ kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serializa
 sqlite-jdbc = { module = "org.xerial:sqlite-jdbc", version.ref = "sqlite" }
 kxml2 = { module = "net.sf.kxml:kxml2", version.ref = "kxml" }
 jna = { module = "net.java.dev.jna:jna", version.ref = "jna" }
+openwatchparty = { module = "party.openwatch:openwatchparty", version.ref = "openwatchparty" }
+ktor-client-okhttp = { module = "io.ktor:ktor-client-okhttp", version.ref = "ktor" }
 jna-platform = { module = "net.java.dev.jna:jna-platform", version.ref = "jna" }
 
 [plugins]

@@ -14,5 +14,6 @@ enum class Destination(val route: String, val label: String, val icon: DrawableR
     IptvVod("iptv_vod", "Movies & Series", ShieldIcons.Vod),
     Search("search", "Search", ShieldIcons.Search),
     Downloads("downloads", "Downloads", ShieldIcons.Download),
+    Together("together", "Watch together", ShieldIcons.Together),
     Settings("settings", "Settings", ShieldIcons.Settings),
 }

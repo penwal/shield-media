@@ -135,7 +135,7 @@ class PlexLibrary(private val session: PlexSession) {
         server.container("/library/sections/$sectionKey/genre").directories.also { genreCache["${server.id}/$sectionKey"] = it }
 
     suspend fun item(server: ActiveServer, ratingKey: String): PlexItem? =
-        server.container("/library/metadata/$ratingKey", "includeImages" to 1, "includeMarkers" to 1)
+        server.container("/library/metadata/$ratingKey", "includeImages" to 1, "includeMarkers" to 1, "includeGuids" to 1)
             .metadata.firstOrNull()
 
     suspend fun children(server: ActiveServer, ratingKey: String): List<PlexItem> =

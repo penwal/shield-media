@@ -1,5 +1,8 @@
 package com.logan.shieldmedia.navigation
 
+import androidx.compose.runtime.CompositionLocalProvider
+import com.logan.shieldmedia.together.LocalWatchTogether
+import com.logan.shieldmedia.together.WatchTogetherScreen
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.map
 import com.logan.shieldmedia.downloads.Download
@@ -132,7 +135,9 @@ fun AppNavigation(container: AppContainer) {
             repo = container.iptv,
             onWatch = { r -> rootNav.navigate("live?playlist=${r.playlistId}&filter=all&channel=${r.channelId}") },
         ) {
-            RootGraph(container, rootNav)
+            CompositionLocalProvider(LocalWatchTogether provides container.together) {
+                RootGraph(container, rootNav)
+            }
         }
         AnimatedVisibility(
             visible = !welcomed,
@@ -146,6 +151,13 @@ fun AppNavigation(container: AppContainer) {
 
 @Composable
 private fun RootGraph(container: AppContainer, rootNav: NavHostController) {
+    // Watching together as a guest: what the host picks opens here by itself. (A Plex player that's
+    // already up follows the room on its own.)
+    LaunchedEffect(container.together) {
+        container.together.guestChoice.collect { key ->
+            if (key != null && !container.together.playerOpen) rootNav.navigate("plex_play/$key?fromStart=false")
+        }
+    }
     NavHost(
         navController = rootNav,
         startDestination = MAIN_ROUTE,
@@ -502,6 +514,9 @@ private fun MainScaffold(
                 }
                 composable(Destination.Search.route) {
                     plex { env -> PlexSearchScreen(env, onOpen = openItem) }
+                }
+                composable(Destination.Together.route) {
+                    WatchTogetherScreen(container.together, onOpen = { key -> onPlayPlex(key, false) })
                 }
                 // No Plex gate: downloads play with no server.
                 composable(Destination.Downloads.route) {

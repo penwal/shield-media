@@ -13,6 +13,7 @@ Both do the same things:
 - **Plex**: plays your movies and shows at full original quality (4K, HDR, Dolby Vision, lossless audio), with Rotten Tomatoes scores, collections and a Home screen that can keep to major releases.
 - **Live TV**: add your own IPTV provider (Xtream Codes login or an M3U link) for channels, a TV guide with search, catch-up, movies and series.
 - **Blu-Ray room**: a cinema-style browsing mode for Plex libraries with "Blu-Ray" or "Remux" in their name.
+- **Watch together**: host a room and your Plex friends join it. The host picks something, and everyone can pause, skip and rewind, each at their own quality.
 
 The app doesn't include any content or IPTV service. You sign in with your own Plex account and add your own provider. It's an independent app, not made by or affiliated with Plex.
 
@@ -57,3 +58,8 @@ Coming from **Shield Media**? It's the same app with a new name, and it updates 
 
 - The Android TV / Fire TV app is at the root of this repo (Gradle, Kotlin, Jetpack Compose, Media3).
 - The Windows app is in [`windows/`](windows/), a separate Gradle build (Kotlin, Compose for Desktop, mpv).
+- Watch together uses [Open Watch Party](https://github.com/edde746/openwatchparty) and its public relays.
+
+## License
+
+Plex Reforged is free software under the [GNU General Public License v3.0](LICENSE): you can use, change and share it, and anything built from it must be shared under the same license.

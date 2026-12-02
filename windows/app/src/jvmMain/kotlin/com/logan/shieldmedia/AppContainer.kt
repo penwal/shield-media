@@ -6,6 +6,8 @@ import com.logan.shieldmedia.iptv.IptvVodRepository
 import com.logan.shieldmedia.plex.PlexLibrary
 import com.logan.shieldmedia.plex.PlexSession
 import com.logan.shieldmedia.settings.SettingsRepository
+import com.logan.shieldmedia.platform.APP_VERSION
+import com.logan.shieldmedia.together.WatchTogether
 import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
 
@@ -21,4 +23,5 @@ class AppContainer {
     val downloads = DownloadManager(okHttp, plexSession, plexLibrary)
     val iptv = IptvRepository(okHttp)
     val iptvVod = IptvVodRepository(iptv)
+    val together = WatchTogether(plexSession, plexLibrary, APP_VERSION)
 }
