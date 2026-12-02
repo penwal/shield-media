@@ -19,6 +19,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.zIndex
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -457,12 +459,16 @@ private fun MainScaffold(
         navController.showSection(Destination.Home.route)
     }
 
-    Row(Modifier.fillMaxSize().background(ShieldColors.Background)) {
+    // Like Plex: the menu is just its icons, and opens over the screen while the mouse is on it.
+    Box(Modifier.fillMaxSize().background(ShieldColors.Background)) {
         SideMenu(
             currentSection = lastSection,
             libraries = libraries,
             profileName = profile?.first,
             profileImage = profile?.second,
+            collapsed = true,
+            // Over the screen, so it can open across it.
+            modifier = Modifier.zIndex(1f),
             onSelect = { dest ->
                 if (dest.target.startsWith("vault/")) {
                     // The Blu-Ray room opens over the app; leaving it lands on Home.
@@ -475,7 +481,7 @@ private fun MainScaffold(
             },
             onProfile = onPlexProfiles,
         )
-        Box(Modifier.weight(1f).fillMaxHeight()) {
+        Box(Modifier.fillMaxSize().padding(start = SideMenuRailWidth)) {
             NavHost(
                 navController = navController,
                 startDestination = Destination.Home.route,
