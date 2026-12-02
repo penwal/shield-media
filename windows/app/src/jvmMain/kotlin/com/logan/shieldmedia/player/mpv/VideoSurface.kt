@@ -137,16 +137,34 @@ fun VideoOverlay(
             val focus = object : WindowAdapter() {
                 override fun windowGainedFocus(e: WindowEvent) = handBack.restart()
             }
-            // Moved straight from AWT's events, not through [state]: a window resized from inside
-            // a Compose frame keeps its content laid out at the old size.
+            // Moved straight from AWT's events, not through a Compose state: a window resized from
+            // inside a Compose frame keeps its content laid out at the old size. Its content is
+            // also laid out again after each change (outside any frame), and once more when a
+            // drag settles: while Windows is mid-resize it otherwise keeps the old layout, so the
+            // controls ran off the edge or bunched up.
+            fun relayout() {
+                overlay.invalidate()
+                overlay.validate()
+                overlay.repaint()
+            }
+            val settle = javax.swing.Timer(200) {
+                overlay.bounds = main.contentBoundsOnScreen()
+                relayout()
+            }.apply { isRepeats = false }
+            fun fit() {
+                val target = main.contentBoundsOnScreen()
+                if (overlay.bounds != target) overlay.bounds = target
+                javax.swing.SwingUtilities.invokeLater { relayout() }
+                settle.restart()
+            }
             val follow = object : ComponentAdapter() {
-                override fun componentMoved(e: ComponentEvent) { overlay.bounds = main.contentBoundsOnScreen() }
-                override fun componentResized(e: ComponentEvent) { overlay.bounds = main.contentBoundsOnScreen() }
+                override fun componentMoved(e: ComponentEvent) = fit()
+                override fun componentResized(e: ComponentEvent) = fit()
             }
             val states = object : WindowAdapter() {
                 override fun windowStateChanged(e: WindowEvent) {
                     mainVisible = main.state != JFrame.ICONIFIED
-                    overlay.bounds = main.contentBoundsOnScreen()
+                    fit()
                 }
             }
             main.addWindowFocusListener(focus)
@@ -155,6 +173,7 @@ fun VideoOverlay(
             main.addWindowStateListener(states)
             onDispose {
                 handBack.stop()
+                settle.stop()
                 main.removeWindowFocusListener(focus)
                 main.removeComponentListener(follow)
                 main.contentPane.removeComponentListener(follow)

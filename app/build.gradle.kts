@@ -13,8 +13,8 @@ android {
         applicationId = "com.logan.shieldmedia"
         minSdk = 28
         targetSdk = 36
-        versionCode = 9
-        versionName = "1.5.0"
+        versionCode = 10
+        versionName = "1.5.1"
     }
     // The release key lives outside the repo (~/.android/shieldmedia-release.properties). Builds
     // on machines without it fall back to the debug key, so anyone can still build the app.

@@ -139,6 +139,7 @@ fun LivePlayerScreen(
     var retries by remember { mutableIntStateOf(0) }
     var controlsUntil by remember { mutableLongStateOf(0L) }
     var controlsVisible by remember { mutableStateOf(true) }
+    var lastPointer by remember { mutableStateOf<androidx.compose.ui.geometry.Offset?>(null) }
     var numberEntry by remember { mutableStateOf("") }
     var overlay by remember { mutableStateOf(LiveOverlay.None) }
     var statsVisible by remember { mutableStateOf(config.showStats) }
@@ -292,7 +293,16 @@ fun LivePlayerScreen(
         Box(
             Modifier
                 .fillMaxSize()
-                .onPointerEvent(PointerEventType.Move) { showControls() }
+                .onPointerEvent(PointerEventType.Move) { e ->
+                    // Only real movement counts (Windows also reports a "move" on going full
+                    // screen or hiding the cursor, which kept the controls up).
+                    val at = e.changes.first().position
+                    val last = lastPointer
+                    if (last == null || (at - last).getDistance() > 3f) {
+                        lastPointer = at
+                        showControls()
+                    }
+                }
                 .onPointerEvent(PointerEventType.Scroll) { e ->
                     val dy = e.changes.first().scrollDelta.y
                     volume = (volume - (dy * 5).toInt()).coerceIn(0, 100)

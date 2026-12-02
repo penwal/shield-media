@@ -79,7 +79,8 @@ private enum class SubtitleSize(val label: String, val scale: Double) {
     Small("Small", 0.8), Normal("Normal", 1.0), Large("Large", 1.3)
 }
 
-private const val OSD_TIMEOUT_MS = 3_000L
+/** Controls hide after this long without the mouse moving or a key (even while paused). */
+private const val OSD_TIMEOUT_MS = 4_000L
 private const val REPORT_INTERVAL_MS = 10_000L
 private const val UP_NEXT_SECONDS = 10
 private const val SEEK_BACK_MS = 10_000L
@@ -124,6 +125,7 @@ fun PlayerScreen(
     var error by remember { mutableStateOf<String?>(null) }
     var osdVisible by remember { mutableStateOf(!theater) }
     var lastInteraction by remember { mutableLongStateOf(System.nanoTime()) }
+    var lastPointer by remember { mutableStateOf<androidx.compose.ui.geometry.Offset?>(null) }
     var panel by remember { mutableStateOf<TrackPanel?>(null) }
     var statsVisible by remember { mutableStateOf(config.showStats) }
     var statsSnapshot by remember { mutableStateOf<PlaybackStats?>(null) }
@@ -435,7 +437,7 @@ fun PlayerScreen(
     }
 
     LaunchedEffect(osdVisible, lastInteraction, paused, panel) {
-        if (osdVisible && !paused && panel == null) {
+        if (osdVisible && panel == null) {
             delay(OSD_TIMEOUT_MS)
             osdVisible = false
         }
@@ -478,7 +480,16 @@ fun PlayerScreen(
         Box(
             Modifier
                 .fillMaxSize()
-                .onPointerEvent(PointerEventType.Move) { if (started) showOsd() }
+                .onPointerEvent(PointerEventType.Move) { e ->
+                    // Only real movement counts: Windows also reports a "move" when the window
+                    // goes full screen or the cursor hides, which kept the controls up for good.
+                    val at = e.changes.first().position
+                    val last = lastPointer
+                    if (last == null || (at - last).getDistance() > 3f) {
+                        lastPointer = at
+                        if (started) showOsd()
+                    }
+                }
                 .pointerInput(Unit) {
                     detectTapGestures(
                         onTap = {

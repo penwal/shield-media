@@ -10,6 +10,10 @@ import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -68,7 +72,7 @@ fun SideMenu(
     onSelect: (MenuEntry) -> Unit,
     onProfile: () -> Unit,
 ) {
-    Column(
+    BoxWithConstraints(
         modifier
             .fillMaxHeight()
             .width(SideMenuWidth)
@@ -84,9 +88,21 @@ fun SideMenu(
                 )
                 drawContent()
                 drawRect(ShieldColors.Hairline, topLeft = Offset(size.width - 1.dp.toPx(), 0f), size = Size(1.dp.toPx(), size.height))
-            }
-            .padding(horizontal = 14.dp, vertical = 22.dp),
+            },
     ) {
+        // In a short window the menu scrolls instead of cutting off what doesn't fit; with room
+        // to spare, Account and Settings still sit at the bottom.
+        val viewport = maxHeight
+        Column(
+            Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState()),
+        ) {
+        Column(
+            Modifier
+                .heightIn(min = viewport)
+                .padding(horizontal = 14.dp, vertical = 22.dp),
+        ) {
         Brand()
         Spacer(Modifier.height(18.dp))
 
@@ -110,6 +126,8 @@ fun SideMenu(
         Section("Account")
         ProfileItem(profileName, profileImage, onProfile)
         MenuItem(Destination.Settings.asEntry(), currentSection, onSelect)
+        }
+        }
     }
 }
 
