@@ -85,7 +85,13 @@ fun PlexProfilesScreen(session: PlexSession, onDone: () -> Unit) {
                 ProfileRow(
                     users = users.orEmpty(),
                     current = current,
-                    onPick = { user -> if (user.protected) pinFor = user else switch(user, null) },
+                    onPick = { user ->
+                        when {
+                            user.title == current -> onDone()
+                            user.protected -> pinFor = user
+                            else -> switch(user, null)
+                        }
+                    },
                 )
                 error?.let { Text(it, color = ShieldColors.Accent, style = MaterialTheme.typography.bodyLarge) }
             }

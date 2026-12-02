@@ -235,6 +235,12 @@ fun LivePlayerScreen(
         }
     }
 
+    // Leaving live TV puts the window back how it was, so full screen never outlives the video.
+    DisposableEffect(window) {
+        val wasFullscreen = window.isFullscreen
+        onDispose { if (!wasFullscreen && window.isFullscreen) window.setFullscreen(false) }
+    }
+
     BackHandler {
         when {
             overlay != LiveOverlay.None -> overlay = LiveOverlay.None

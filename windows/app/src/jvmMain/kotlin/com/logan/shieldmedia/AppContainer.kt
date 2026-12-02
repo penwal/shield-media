@@ -24,4 +24,5 @@ class AppContainer {
     val iptv = IptvRepository(okHttp)
     val iptvVod = IptvVodRepository(iptv)
     val together = WatchTogether(plexSession, plexLibrary, APP_VERSION)
+    val updater = com.logan.shieldmedia.update.AppUpdater(okHttp)
 }

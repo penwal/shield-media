@@ -6,6 +6,10 @@ import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.awt.ComposeDialog
+import kotlinx.coroutines.delay
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -24,13 +28,8 @@ import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.isBackPressed
 import androidx.compose.ui.input.pointer.onPointerEvent
 import com.logan.shieldmedia.designsystem.LocalBackDispatcher
-import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.DialogModalityType
 import androidx.compose.ui.window.DialogWindow
-import androidx.compose.ui.window.WindowDecoration
-import androidx.compose.ui.window.WindowPosition
-import androidx.compose.ui.window.rememberDialogState
 import com.sun.jna.Native
 import java.awt.Canvas
 import java.awt.Rectangle
@@ -90,29 +89,38 @@ fun VideoOverlay(
     val back = LocalBackDispatcher.current
     var mainVisible by remember { mutableStateOf(main.state != JFrame.ICONIFIED) }
 
-    // Window positions and sizes are in AWT's scaled units, which are Compose's dp. This only
-    // places the window when it opens; after that it follows the main window by itself (below).
-    val start = remember { main.contentBoundsOnScreen() }
-    val state = rememberDialogState(
-        position = WindowPosition(start.x.dp, start.y.dp),
-        size = DpSize(start.width.dp, start.height.dp),
-    )
     DialogWindow(
-        onCloseRequest = {},
-        state = state,
         visible = mainVisible,
-        title = "",
-        decoration = WindowDecoration.Undecorated(),
-        transparent = true,
-        resizable = false,
-        // Not modal: a modal dialog disables the main window, which then can't be dragged,
-        // snapped or resized properly while a video is up.
-        modalityType = DialogModalityType.Modeless,
         onPreviewKeyEvent = onPreviewKeyEvent,
         onKeyEvent = { e ->
             onKeyEvent(e) || (e.type == KeyEventType.KeyDown && e.key == Key.Escape && back.dispatch())
         },
+        // Made by hand so it starts fully invisible: Windows paints a new see-through window
+        // white for a moment before the first frame, which flashed over the video. It's
+        // revealed once it has drawn (below). Not modal: a modal dialog disables the main window,
+        // which then can't be dragged, snapped or resized properly while a video is up.
+        create = {
+            ComposeDialog(main, java.awt.Dialog.ModalityType.MODELESS).apply {
+                isUndecorated = true
+                isTransparent = true
+                isResizable = false
+                title = ""
+                defaultCloseOperation = javax.swing.WindowConstants.DO_NOTHING_ON_CLOSE
+                // AWT's scaled units, the same as the main window's.
+                bounds = main.contentBoundsOnScreen()
+                runCatching { opacity = 0f }
+                // Whatever happens, it never stays invisible for long.
+                javax.swing.Timer(600) { runCatching { opacity = 1f } }.apply { isRepeats = false; start() }
+            }
+        },
+        dispose = ComposeDialog::dispose,
     ) {
+        LaunchedEffect(window) {
+            // A few frames drawn (transparent), then it shows.
+            repeat(3) { withFrameNanos { } }
+            delay(80)
+            runCatching { window.opacity = 1f }
+        }
         // Keys go to whichever window has focus, so the controls take it back whenever the main
         // window gets it (a click on its title bar, Alt+Tab). Never while a mouse button is down:
         // activating another window mid-drag cancels Windows' move/resize (and Snap), leaving

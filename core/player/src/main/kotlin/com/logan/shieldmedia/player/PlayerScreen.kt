@@ -165,6 +165,9 @@ fun PlayerScreen(
     var buffered by remember { mutableLongStateOf(0L) }
 
     var osdVisible by remember { mutableStateOf(!theater) }
+    // Theater (Blu-Ray): nothing on screen, not even the spinner, until the film is actually
+    // playing; then it just starts, like a cinema.
+    var started by remember { mutableStateOf(!theater) }
     var osdFocus by remember { mutableStateOf(OsdFocus.PlayPause) }
     var lastInteraction by remember { mutableLongStateOf(0L) }
     var panel by remember { mutableStateOf<TrackPanel?>(null) }
@@ -595,7 +598,8 @@ fun PlayerScreen(
             modifier = Modifier.fillMaxSize(),
         )
 
-        if ((playbackState == Player.STATE_BUFFERING || reconnecting) && error == null) {
+        LaunchedEffect(isPlaying) { if (isPlaying) started = true }
+        if ((playbackState == Player.STATE_BUFFERING || reconnecting) && error == null && started) {
             Spinner(Modifier.align(Alignment.Center))
         }
 

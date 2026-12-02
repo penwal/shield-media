@@ -92,9 +92,10 @@ fun main() {
                 ) {
                     com.logan.shieldmedia.designsystem.InputMode.keyboard = true
                 }
-                // Esc and Alt+Left go back, like a browser.
+                // Esc and Alt+Left go back, like a browser. With nothing to go back to, Esc still
+                // leaves full screen, so the window can always be closed.
                 e.type == KeyEventType.KeyDown && (e.key == Key.Escape || (e.isAltPressed && e.key == Key.DirectionLeft)) &&
-                    back.dispatch()
+                    (back.dispatch() || (e.key == Key.Escape && fullscreenOn).also { if (it) controls.setFullscreen(false) })
             },
         ) {
             LaunchedEffect(Unit) {

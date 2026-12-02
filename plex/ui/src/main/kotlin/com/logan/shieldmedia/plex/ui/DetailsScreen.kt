@@ -127,11 +127,19 @@ class PlexDetailsViewModel(private val env: PlexEnv, private val ratingKey: Stri
         }
     }
 
-    /** Takes an in-progress title off Continue Watching, then reloads (it then just says Play). */
-    fun removeFromContinueWatching(item: PlexItem) = viewModelScope.launch {
-        runCatching { env.library.removeFromContinueWatching(env.server, item) }
+    /**
+     * Takes an in-progress title off Continue Watching. The page changes at once (it just says
+     * Play); the server is told in the background, then the page quietly refreshes.
+     */
+    fun removeFromContinueWatching(item: PlexItem) {
+        val shown = (_item.value as? Loadable.Ready)?.value
+        if (shown?.ratingKey == item.ratingKey) _item.value = Loadable.Ready(shown.copy(viewOffset = null))
+        if (nextEpisode?.ratingKey == item.ratingKey) nextEpisode = nextEpisode?.copy(viewOffset = null)
         focus.forget()
-        load()
+        viewModelScope.launch {
+            runCatching { env.library.removeFromContinueWatching(env.server, item) }
+            load()
+        }
     }
 
     /** Focusing a season shows its episodes; debounced so scrolling across seasons stays smooth. */

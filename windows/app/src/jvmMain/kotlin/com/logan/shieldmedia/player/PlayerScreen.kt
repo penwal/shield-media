@@ -147,6 +147,9 @@ fun PlayerScreen(
     var converted by remember { mutableStateOf(false) }
     var notice by remember { mutableStateOf<String?>(null) }
     var stallGraceUntil by remember { mutableLongStateOf(System.currentTimeMillis() + STALL_GRACE_MS) }
+    // Theater (Blu-Ray): nothing on screen, not even the spinner or controls, until the film is
+    // actually playing; then it just starts, like a cinema.
+    var started by remember { mutableStateOf(!theater) }
 
     // A converted stream started part-way in still reports the whole film's length, so the
     // item's own length (from the session) is used for it.
@@ -261,11 +264,12 @@ fun PlayerScreen(
         return true
     }
 
-    // Theater (Blu-Ray) playback fills the screen; the window goes back to how it was after.
-    DisposableEffect(theater) {
+    // Leaving the player (Back, the back arrow, the end of the film) puts the window back how it
+    // was, so full screen never outlives the video. (Theater playback no longer goes full screen
+    // by itself: F or a double-click does.)
+    DisposableEffect(window) {
         val wasFullscreen = window.isFullscreen
-        if (theater) window.setFullscreen(true)
-        onDispose { if (theater && !wasFullscreen) window.setFullscreen(false) }
+        onDispose { if (!wasFullscreen && window.isFullscreen) window.setFullscreen(false) }
     }
 
     DisposableEffect(player) {
@@ -378,6 +382,14 @@ fun PlayerScreen(
         }
     }
 
+    LaunchedEffect(player) {
+        if (started) return@LaunchedEffect
+        player.loaded.first { it }
+        player.buffering.first { !it }
+        delay(400)
+        started = true
+    }
+
     LaunchedEffect(subtitleSize) { player.setProperty("sub-scale", subtitleSize.scale.toString()) }
     LaunchedEffect(audioDelayMs) { player.setProperty("audio-delay", (-audioDelayMs / 1000.0).toString()) }
     LaunchedEffect(zoomFill) { player.setProperty("panscan", if (zoomFill) "1.0" else "0.0") }
@@ -434,7 +446,7 @@ fun PlayerScreen(
             error != null -> onExit()
             showUpNext -> upNextDismissed = true
             panel != null -> panel = null
-            window.isFullscreen && !theater -> window.setFullscreen(false)
+            window.isFullscreen -> window.setFullscreen(false)
             else -> onExit()
         }
     }
@@ -466,7 +478,7 @@ fun PlayerScreen(
         Box(
             Modifier
                 .fillMaxSize()
-                .onPointerEvent(PointerEventType.Move) { showOsd() }
+                .onPointerEvent(PointerEventType.Move) { if (started) showOsd() }
                 .pointerInput(Unit) {
                     detectTapGestures(
                         onTap = {
@@ -480,7 +492,7 @@ fun PlayerScreen(
                 }
                 .then(if (!osdVisible && panel == null) Modifier.pointerHoverIcon(HiddenPointer) else Modifier),
         ) {
-            if ((buffering || !loaded) && error == null) Spinner(Modifier.align(Alignment.Center))
+            if ((buffering || !loaded) && error == null && started) Spinner(Modifier.align(Alignment.Center))
 
             AnimatedVisibility(
                 visible = notice != null,

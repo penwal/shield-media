@@ -1,5 +1,6 @@
 package com.logan.shieldmedia.navigation
 
+import kotlinx.coroutines.flow.first
 import com.logan.shieldmedia.together.LocalWatchTogether
 import com.logan.shieldmedia.together.WatchTogetherScreen
 import kotlinx.coroutines.flow.map
@@ -157,6 +158,15 @@ fun AppNavigation(container: AppContainer) {
 
 @Composable
 private fun RootGraph(container: AppContainer, rootNav: androidx.navigation.NavHostController) {
+    // An account with more than one Home profile asks who's watching, every time the app starts.
+    androidx.compose.runtime.LaunchedEffect(container.plexSession) {
+        container.plexSession.state.first { it is com.logan.shieldmedia.plex.PlexState.Ready || it is com.logan.shieldmedia.plex.PlexState.SignedOut }
+        if (container.plexSession.state.value is com.logan.shieldmedia.plex.PlexState.Ready &&
+            runCatching { container.plexSession.homeUsers() }.getOrDefault(emptyList()).size > 1
+        ) {
+            rootNav.navigate(PLEX_PROFILES_ROUTE)
+        }
+    }
     // Watching together as a guest: what the host picks opens here by itself. (A Plex player that's
     // already up follows the room on its own.)
     androidx.compose.runtime.LaunchedEffect(container.together) {

@@ -47,7 +47,7 @@ class AppUpdater(private val context: Context, private val okHttp: OkHttpClient)
                 ?: return@runCatching null
             AppRelease(
                 version = version,
-                notes = json.optString("body").trim(),
+                notes = whatsNew(json.optString("body")).joinToString("\n") { "•  $it" },
                 apkUrl = apk.getString("browser_download_url"),
                 size = apk.optLong("size"),
             )
@@ -94,6 +94,26 @@ class AppUpdater(private val context: Context, private val okHttp: OkHttpClient)
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
         context.startActivity(intent)
     }
+}
+
+/**
+ * The "What's new" list from a release's notes, as plain lines: the bullets under the first
+ * "What's new" heading, without Markdown.
+ */
+internal fun whatsNew(notes: String): List<String> {
+    val lines = notes.lines()
+    val start = lines.indexOfFirst { it.trimStart().startsWith("#") && it.contains("What's new", ignoreCase = true) }
+    if (start < 0) return emptyList()
+    return lines.drop(start + 1)
+        .takeWhile { !it.trimStart().startsWith("#") && !it.trimStart().startsWith("<sub>") && it.trim() != "---" }
+        .filter { it.trimStart().startsWith("- ") }
+        .map { line ->
+            line.trim().removePrefix("- ")
+                .replace(Regex("\\[([^\\]]+)]\\([^)]*\\)"), "$1")
+                .replace("**", "")
+                .replace("`", "")
+        }
+        .take(6)
 }
 
 /** Compares dotted versions number by number: "0.10.0" is newer than "0.9.2". */

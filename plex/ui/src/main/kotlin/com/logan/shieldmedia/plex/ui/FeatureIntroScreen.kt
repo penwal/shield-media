@@ -67,6 +67,8 @@ private val NARRATION = listOf(
     "Sit back, relax, and enjoy the show.",
 )
 private const val FALLBACK_MS = 11_000L
+/** How far ahead of the narrator the second and later lines appear. */
+private const val LINE_LEAD_MS = 500L
 private const val NARRATION_VOLUME = 0.25f
 private val Ice = Color(0xFFD8ECFF)
 
@@ -117,7 +119,10 @@ fun FeatureIntroScreen(env: PlexEnv, ratingKey: String, onStart: () -> Unit, onC
         // Line timing follows the length of each sentence (the narrator's pace is steady).
         val weights = NARRATION.map { it.length.toFloat() }
         var acc = 0f
-        val starts = weights.map { w -> (acc / weights.sum() * total).toLong().also { acc += w } }
+        // Every line after the first comes up half a second ahead of its words.
+        val starts = weights.mapIndexed { i, w ->
+            ((acc / weights.sum() * total).toLong() - if (i > 0) LINE_LEAD_MS else 0L).coerceAtLeast(0).also { acc += w }
+        }
         starts.forEachIndexed { i, at ->
             delay((at - (System.currentTimeMillis() - started)).coerceAtLeast(0))
             if (finished) return@LaunchedEffect
