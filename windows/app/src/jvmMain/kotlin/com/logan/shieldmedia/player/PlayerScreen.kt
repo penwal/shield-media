@@ -490,6 +490,8 @@ fun PlayerScreen(
                         if (started) showOsd()
                     }
                 }
+                // A click (on a button or anywhere) is activity too: the controls stay up after it.
+                .onPointerEvent(PointerEventType.Press) { if (started) showOsd() }
                 .pointerInput(Unit) {
                     detectTapGestures(
                         onTap = {

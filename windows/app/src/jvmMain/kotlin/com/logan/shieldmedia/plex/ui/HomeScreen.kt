@@ -221,8 +221,9 @@ private fun HubRow(
                     progress = item.progress,
                     focusModifier = focusModifier,
                     onFocused = { vm.focusedItem = item },
-                    // Continue Watching: OK resumes straight away; long-press opens details.
-                    onClick = { if (!env.play(item, fromStart = false, onPlay)) onOpen(item) },
+                    // Continue Watching too opens the title's page (Resume, From the start, Remove),
+                    // never playing straight away.
+                    onClick = { onOpen(item) },
                     onLongClick = { onOpen(item) },
                 )
             } else {

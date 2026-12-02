@@ -303,6 +303,8 @@ fun LivePlayerScreen(
                         showControls()
                     }
                 }
+                // A click (on a button or anywhere) is activity too: the controls stay up after it.
+                .onPointerEvent(PointerEventType.Press) { showControls() }
                 .onPointerEvent(PointerEventType.Scroll) { e ->
                     val dy = e.changes.first().scrollDelta.y
                     volume = (volume - (dy * 5).toInt()).coerceIn(0, 100)

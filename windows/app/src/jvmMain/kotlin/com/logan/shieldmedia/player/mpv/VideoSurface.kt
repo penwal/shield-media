@@ -95,10 +95,12 @@ fun VideoOverlay(
         onKeyEvent = { e ->
             onKeyEvent(e) || (e.type == KeyEventType.KeyDown && e.key == Key.Escape && back.dispatch())
         },
-        // Made by hand so it starts fully invisible: Windows paints a new see-through window
-        // white for a moment before the first frame, which flashed over the video. It's
-        // revealed once it has drawn (below). Not modal: a modal dialog disables the main window,
-        // which then can't be dragged, snapped or resized properly while a video is up.
+        // Made by hand so it opens off-screen: Windows paints a new see-through window white for
+        // a moment before its first frame, which flashed over the video. It moves into place
+        // once it has drawn (below). (Not by fading it in: changing a see-through window's
+        // opacity makes Windows send clicks straight through it.) Not modal: a modal dialog
+        // disables the main window, which then can't be dragged, snapped or resized properly
+        // while a video is up.
         create = {
             ComposeDialog(main, java.awt.Dialog.ModalityType.MODELESS).apply {
                 isUndecorated = true
@@ -106,20 +108,20 @@ fun VideoOverlay(
                 isResizable = false
                 title = ""
                 defaultCloseOperation = javax.swing.WindowConstants.DO_NOTHING_ON_CLOSE
-                // AWT's scaled units, the same as the main window's.
-                bounds = main.contentBoundsOnScreen()
-                runCatching { opacity = 0f }
-                // Whatever happens, it never stays invisible for long.
-                javax.swing.Timer(600) { runCatching { opacity = 1f } }.apply { isRepeats = false; start() }
+                // AWT's scaled units, the same as the main window's; far off-screen to begin with.
+                val target = main.contentBoundsOnScreen()
+                bounds = Rectangle(-30_000, -30_000, target.width, target.height)
+                // Whatever happens, it's in place within a moment.
+                javax.swing.Timer(500) { bounds = main.contentBoundsOnScreen() }.apply { isRepeats = false; start() }
             }
         },
         dispose = ComposeDialog::dispose,
     ) {
         LaunchedEffect(window) {
-            // A few frames drawn (transparent), then it shows.
+            // A few frames drawn off-screen, then into place over the video.
             repeat(3) { withFrameNanos { } }
             delay(80)
-            runCatching { window.opacity = 1f }
+            window.bounds = main.contentBoundsOnScreen()
         }
         // Keys go to whichever window has focus, so the controls take it back whenever the main
         // window gets it (a click on its title bar, Alt+Tab). Never while a mouse button is down:
