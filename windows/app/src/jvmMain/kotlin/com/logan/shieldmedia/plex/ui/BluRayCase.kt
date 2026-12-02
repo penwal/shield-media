@@ -189,10 +189,9 @@ internal fun BluRayDisc(artUrl: String?, logoUrl: String?, title: String, spin: 
 private fun lerp(a: Float, b: Float, t: Float) = a + (b - a) * t
 
 /**
- * Opening a title in the Blu-Ray room: the case lifts out of the shelf toward you and swings
- * open, the disc rises out of it and spins up, then slides into a slot of light, which flashes
- * as the screen goes dark for the movie's page.
- * [from] is where the case sat on screen (window pixels). Any key or click skips to the page.
+ * Playing a Blu-Ray title: the case lifts toward you and swings open, the disc rises out of it
+ * and spins up, then slides into a slot of light, which flashes as the screen goes dark for the
+ * film. [from] is where the case sat on screen (window pixels). Any key or click skips ahead.
  */
 @Composable
 internal fun CaseOpening(posterUrl: String?, artUrl: String?, logoUrl: String?, title: String, from: Rect?, onDone: () -> Unit) {

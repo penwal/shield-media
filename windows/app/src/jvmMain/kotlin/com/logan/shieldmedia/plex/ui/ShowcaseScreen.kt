@@ -171,15 +171,6 @@ fun PlexShowcaseScreen(env: PlexEnv, sectionKey: String, title: String, onOpen: 
     val current = items?.getOrNull(vm.index)
     val detail = current?.let { vm.details[it.ratingKey] } ?: current
 
-    // Opening a title: the case swings open first (see CaseOpening), then its page.
-    var opening by remember { mutableStateOf<PlexItem?>(null) }
-    var caseBounds by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
-    val open: (PlexItem) -> Unit = { if (opening == null) opening = it }
-    // The disc gets a different background from the one behind it (null: just the logo).
-    val discArt by androidx.compose.runtime.produceState<String?>(null, current?.ratingKey) {
-        value = current?.let { runCatching { env.secondaryBackdrop(it) }.getOrNull() }?.also { vm.prefetchImage?.invoke(it) }
-    }
-
     Box(Modifier.fillMaxSize()) {
         // On a change of title the new artwork fades in while the trailer fades out, together
         // (the artwork is prefetched, so it can change at once).
@@ -192,13 +183,12 @@ fun PlexShowcaseScreen(env: PlexEnv, sectionKey: String, title: String, onOpen: 
             vm.error != null -> MessageState("Couldn't load $title", vm.error)
             items == null -> Unit
             items.isEmpty() -> MessageState("$title is empty", "Add some titles to this library in Plex.")
-            else -> Stage(vm, items, open) {
+            else -> Stage(vm, items, onOpen) {
                 Column(Modifier.fillMaxSize()) {
                     Header(title, vm.index, items.size)
                     Row(Modifier.weight(1f).fillMaxWidth()) {
-                        // The words step back while the case opens.
                         Column(
-                            Modifier.weight(1f).fillMaxHeight().graphicsLayer { alpha = if (opening != null) 0f else 1f },
+                            Modifier.weight(1f).fillMaxHeight(),
                             verticalArrangement = Arrangement.Bottom,
                         ) {
                             Feature(env, detail, vm.direction)
@@ -209,25 +199,12 @@ fun PlexShowcaseScreen(env: PlexEnv, sectionKey: String, title: String, onOpen: 
                             env,
                             items,
                             vm.index,
-                            hidden = opening != null,
-                            onCaseBounds = { caseBounds = it },
                             modifier = Modifier.fillMaxHeight().width(560.dp),
                         )
                     }
                     TickBar(vm.index, items.size, items.getOrNull(vm.index + 1)?.title)
                 }
             }
-        }
-
-        opening?.let { item ->
-            CaseOpening(
-                posterUrl = env.posterLarge(item),
-                artUrl = discArt,
-                logoUrl = env.logo(item),
-                title = item.title,
-                from = caseBounds,
-                onDone = { onOpen(item) },
-            )
         }
     }
 }
@@ -420,8 +397,6 @@ private fun Deck(
     env: PlexEnv,
     items: List<PlexItem>,
     index: Int,
-    hidden: Boolean,
-    onCaseBounds: (androidx.compose.ui.geometry.Rect) -> Unit,
     modifier: Modifier,
 ) {
     Box(modifier.padding(end = Spacing.ScreenH), contentAlignment = Alignment.CenterEnd) {
@@ -443,8 +418,6 @@ private fun Deck(
                 Modifier
                     .fillMaxHeight(0.78f)
                     .aspectRatio(2f / 3f, matchHeightConstraintsFirst = true)
-                    .graphicsLayer { alpha = if (hidden) 0f else 1f }
-                    .onGloballyPositioned { onCaseBounds(it.boundsInRoot()) }
                     .shadow(40.dp, RoundedCornerShape(12.dp), ambientColor = Ice, spotColor = Ice),
             )
         }

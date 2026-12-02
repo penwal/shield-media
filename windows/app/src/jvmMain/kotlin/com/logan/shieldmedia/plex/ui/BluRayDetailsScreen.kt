@@ -35,7 +35,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -47,6 +49,8 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -115,6 +119,12 @@ private fun CaseBack(env: PlexEnv, item: PlexItem, onPlay: PlexPlayHandler) {
     // The disc gets a different background from the one behind the page (null: just the logo).
     val discArt by produceState<String?>(null, item.ratingKey) { value = runCatching { env.secondaryBackdrop(item) }.getOrNull() }
 
+    // Play: the case opens and the disc loads into the player (CaseOpening), then the narrator
+    // and the film. Holds "from the start" once Play is picked.
+    var loading by remember { mutableStateOf<Boolean?>(null) }
+    var caseBounds by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
+    val play: (Boolean) -> Unit = { fromStart -> if (loading == null) loading = fromStart }
+
     val playFocus = remember { FocusRequester() }
     LaunchedEffect(item.ratingKey) {
         withFrameNanos { }
@@ -144,8 +154,9 @@ private fun CaseBack(env: PlexEnv, item: PlexItem, onPlay: PlexPlayHandler) {
         }
 
         Row(Modifier.fillMaxSize().padding(start = 64.dp, end = 56.dp, top = 40.dp, bottom = 40.dp)) {
+            // The words step back while the case opens.
             Column(
-                Modifier.weight(1f).fillMaxHeight(),
+                Modifier.weight(1f).fillMaxHeight().graphicsLayer { alpha = if (loading != null) 0f else 1f },
                 verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
             ) {
                 fun Modifier.arrive(i: Int) = graphicsLayer {
@@ -180,11 +191,11 @@ private fun CaseBack(env: PlexEnv, item: PlexItem, onPlay: PlexPlayHandler) {
                     PrimaryButton(
                         text = if (resumeAt != null) "Resume  ${formatTimestamp(resumeAt)}" else "Play",
                         icon = Icons.Filled.PlayArrow,
-                        onClick = { env.play(item, fromStart = false, onPlay) },
+                        onClick = { play(false) },
                         modifier = Modifier.focusRequester(playFocus),
                     )
                     if (resumeAt != null) {
-                        SecondaryButton(text = "From the start", icon = Icons.Filled.Replay, onClick = { env.play(item, fromStart = true, onPlay) })
+                        SecondaryButton(text = "From the start", icon = Icons.Filled.Replay, onClick = { play(true) })
                     }
                 }
                 Cast(env, item, Modifier.padding(top = 10.dp).arrive(7))
@@ -205,7 +216,7 @@ private fun CaseBack(env: PlexEnv, item: PlexItem, onPlay: PlexPlayHandler) {
                     Modifier
                         .offset { IntOffset(slide.roundToInt(), 0) }
                         .size(disc)
-                        .graphicsLayer { alpha = discOut },
+                        .graphicsLayer { alpha = if (loading != null) 0f else discOut },
                 )
                 val caseIn = step(1)
                 BluRayCase(
@@ -214,11 +225,23 @@ private fun CaseBack(env: PlexEnv, item: PlexItem, onPlay: PlexPlayHandler) {
                     Modifier
                         .size(caseW, caseH)
                         .graphicsLayer {
-                            alpha = caseIn
+                            alpha = if (loading != null) 0f else caseIn
                             translationX = (1f - caseIn) * 60.dp.toPx() - slide * 0.35f
-                        },
+                        }
+                        .onGloballyPositioned { caseBounds = it.boundsInRoot() },
                 )
             }
+        }
+
+        loading?.let { fromStart ->
+            CaseOpening(
+                posterUrl = env.posterLarge(item),
+                artUrl = discArt,
+                logoUrl = env.logo(item),
+                title = item.title,
+                from = caseBounds,
+                onDone = { env.play(item, fromStart, onPlay) },
+            )
         }
     }
 }
