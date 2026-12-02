@@ -98,8 +98,10 @@ import com.logan.shieldmedia.designsystem.SpecBadge
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.requiredSize
+import androidx.compose.runtime.collectAsState
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 private enum class OsdFocus { PlayPause, SeekBar }
 private enum class TrackPanel { Audio, Subtitles, Settings }
@@ -138,6 +140,8 @@ fun PlayerScreen(
     session: PlaybackSession? = null,
     /** Start with the controls hidden, like a cinema; any key brings them up. */
     theater: Boolean = false,
+    /** Watching together: play, pause and seek go through the room, which moves this player. */
+    sync: PlayerSync? = null,
 ) {
     val context = LocalContext.current
     val activity = remember(context) { context.findActivity() }
@@ -182,6 +186,11 @@ fun PlayerScreen(
     var upNextCountdown by remember { mutableIntStateOf(UP_NEXT_SECONDS) }
     var networkRetries by remember { mutableIntStateOf(0) }
     var reconnecting by remember { mutableStateOf(false) }
+    // Watching together: whether a picture is up (the room waits for it), and short notes ("Sam paused").
+    var firstFrameShown by remember { mutableStateOf(false) }
+    var notice by remember { mutableStateOf<String?>(null) }
+    var syncAttached by remember { mutableStateOf(false) }
+    var inForeground by remember { mutableStateOf(true) }
 
     val rootFocus = remember { FocusRequester() }
     val playFocus = remember { FocusRequester() }
@@ -210,11 +219,74 @@ fun PlayerScreen(
             error = null
             timelineOffsetMs = resumeAt
             label = "Transcoding · converted by Plex"
+            // Together, the room decides whether it plays.
+            val keepPlaying = sync?.active != true || player.playWhenReady
+            firstFrameShown = false
             player.setMediaItem(MediaItem.fromUri(uri))
             player.prepare()
-            player.playWhenReady = true
+            player.playWhenReady = keepPlaying
         }
         return true
+    }
+
+    /**
+     * Moves this player to [fileMs] on the file's timeline. A converted stream only covers from
+     * where it was started, so going back before that asks the server to start it again there.
+     */
+    fun moveTo(fileMs: Long) {
+        val target = fileMs.coerceAtLeast(0)
+        val s = session
+        if (target >= timelineOffsetMs || s == null) {
+            player.seekTo((target - timelineOffsetMs).coerceAtLeast(0))
+            return
+        }
+        scope.launch {
+            val uri = s.fallbackUri(target) ?: return@launch
+            val keepPlaying = player.playWhenReady
+            timelineOffsetMs = target
+            firstFrameShown = false
+            player.setMediaItem(MediaItem.fromUri(uri))
+            player.prepare()
+            player.playWhenReady = keepPlaying
+        }
+    }
+
+    /** The viewer's seek: together, it goes to the room (which then moves everyone). */
+    fun seekToFile(fileMs: Long) {
+        if (sync?.active == true) sync.seek(fileMs.coerceAtLeast(0)) else moveTo(fileMs)
+    }
+
+    /** The viewer's play/pause: together, it goes to the room. */
+    fun togglePause() {
+        when {
+            sync?.active != true -> player.togglePlayPause()
+            player.playWhenReady -> sync.pause()
+            else -> sync.play()
+        }
+    }
+
+    // The player as a watch-together room sees and drives it.
+    val synced = remember(player) {
+        object : SyncedPlayer {
+            override val positionMs: Long get() = filePosition()
+            override val durationMs: Long? get() = fileDuration().takeIf { player.duration > 0 }
+            override val paused: Boolean get() = !player.playWhenReady
+            override val buffering: Boolean get() = player.playWhenReady && player.playbackState == Player.STATE_BUFFERING
+            override val ready: Boolean get() = firstFrameShown && player.playbackState != Player.STATE_IDLE
+            // Passthrough sends the audio untouched, so it can't be sped up or slowed down.
+            override val canSetRate: Boolean get() = !config.audioPassthrough
+            override suspend fun play() = player.play()
+            override suspend fun pause() = player.pause()
+            override suspend fun setRate(rate: Double) = player.setPlaybackSpeed(rate.toFloat())
+            override suspend fun seek(positionMs: Long) {
+                moveTo(positionMs)
+                // Returns once it has landed (or a restarted stream shows a picture again).
+                withTimeoutOrNull(10_000) {
+                    delay(60)
+                    while (player.playbackState == Player.STATE_BUFFERING || !firstFrameShown) delay(60)
+                }
+            }
+        }
     }
 
     fun nudge(deltaMs: Long) {
@@ -241,7 +313,8 @@ fun PlayerScreen(
             override fun onPlaybackStateChanged(state: Int) {
                 playbackState = state
                 if (state == Player.STATE_READY) networkRetries = 0
-                if (state == Player.STATE_ENDED && session != null) {
+                // Together, a guest stays at the end: the host moves the room on.
+                if (state == Player.STATE_ENDED && session != null && !(sync?.active == true && !sync.canAdvance)) {
                     // Finished: roll into the next episode, or go back to where playback started.
                     if (upNext != null && !upNextDismissed) session.playUpNext() else onExit()
                 }
@@ -271,6 +344,10 @@ fun PlayerScreen(
                 if (!(unsupported && tryFallback(e))) error = e
             }
 
+            override fun onRenderedFirstFrame() {
+                firstFrameShown = true
+            }
+
             override fun onCues(cueGroup: CueGroup) {
                 cues = cueGroup.cues
             }
@@ -298,8 +375,10 @@ fun PlayerScreen(
         player.addAnalyticsListener(stats)
         player.setMediaItem(MediaItem.fromUri(uri), startPositionMs)
         player.prepare()
-        player.playWhenReady = true
+        // Together, the room says when to start playing.
+        player.playWhenReady = sync == null
         onDispose {
+            if (syncAttached) sync?.detach()
             session?.report(PlaybackReport.Stopped, filePosition(), fileDuration())
             player.removeListener(listener)
             player.release()
@@ -310,7 +389,19 @@ fun PlayerScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_STOP) player.pause()
+            when (event) {
+                Lifecycle.Event.ON_STOP -> {
+                    // Leaving the app: the room stops waiting for this TV until it's back.
+                    inForeground = false
+                    if (syncAttached) {
+                        sync?.detach()
+                        syncAttached = false
+                    }
+                    player.pause()
+                }
+                Lifecycle.Event.ON_START -> inForeground = true
+                else -> Unit
+            }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
@@ -334,9 +425,28 @@ fun PlayerScreen(
     LaunchedEffect(seekInputAt) {
         val target = pendingSeek ?: return@LaunchedEffect
         delay(SEEK_COMMIT_MS)
-        player.seekTo(target)
+        seekToFile(target + timelineOffsetMs)
         position = target
         pendingSeek = null
+    }
+
+    // Watching together: once a picture is up, the room drives this player.
+    if (sync != null) {
+        LaunchedEffect(sync, firstFrameShown, inForeground) {
+            if (firstFrameShown && inForeground && !syncAttached) {
+                sync.attach(synced)
+                syncAttached = true
+            }
+        }
+        LaunchedEffect(sync, isPlaying, playbackState, firstFrameShown) { if (syncAttached) sync.changed() }
+        LaunchedEffect(sync) { sync.notices.collect { notice = it } }
+    }
+    val togetherLabel = sync?.label?.collectAsState()?.value
+    LaunchedEffect(notice) {
+        if (notice != null) {
+            delay(6_000)
+            notice = null
+        }
     }
 
     // Skip Intro / Skip Credits: whichever marker the playhead is inside.
@@ -349,7 +459,7 @@ fun PlayerScreen(
         (creditsStart != null && filePos >= creditsStart) || (creditsStart == null && fileDur - filePos <= 30_000)
         )
     LaunchedEffect(fileDur > 0 && fileDur - filePos < 4 * 60_000) {
-        if (session != null && !upNextRequested && fileDur > 0 && fileDur - filePos < 4 * 60_000) {
+        if (session != null && sync?.canAdvance != false && !upNextRequested && fileDur > 0 && fileDur - filePos < 4 * 60_000) {
             upNextRequested = true
             upNext = session.loadUpNext()
         }
@@ -414,7 +524,7 @@ fun PlayerScreen(
                 if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                 when (event.key) {
                     Key.MediaPlayPause -> {
-                        player.togglePlayPause(); showOsd(OsdFocus.PlayPause); true
+                        togglePause(); showOsd(OsdFocus.PlayPause); true
                     }
                     Key.MediaFastForward -> {
                         nudge(SEEK_FORWARD_MS); showOsd(OsdFocus.SeekBar); true
@@ -429,9 +539,9 @@ fun PlayerScreen(
                             Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> {
                                 when {
                                     showUpNext -> session?.playUpNext()
-                                    activeMarker != null -> player.seekTo(activeMarker.endMs - timelineOffsetMs)
+                                    activeMarker != null -> seekToFile(activeMarker.endMs)
                                     else -> {
-                                        player.togglePlayPause()
+                                        togglePause()
                                         showOsd(OsdFocus.PlayPause)
                                     }
                                 }
@@ -497,6 +607,7 @@ fun PlayerScreen(
             Osd(
                 title = title,
                 sourceLabel = label,
+                together = togetherLabel,
                 isPlaying = isPlaying,
                 position = pendingSeek ?: position,
                 duration = duration,
@@ -506,7 +617,7 @@ fun PlayerScreen(
                 audioFocus = audioFocus,
                 subtitlesFocus = subtitlesFocus,
                 settingsFocus = settingsFocus,
-                onTogglePlay = { player.togglePlayPause() },
+                onTogglePlay = { togglePause() },
                 onSeekBack = { nudge(-SEEK_BACK_MS) },
                 onSeekForward = { nudge(SEEK_FORWARD_MS) },
                 onAudio = {
@@ -602,6 +713,22 @@ fun PlayerScreen(
             SkipPrompt(activeMarker?.label ?: "", osdHidden = !osdVisible)
         }
 
+        AnimatedVisibility(
+            visible = notice != null,
+            enter = fadeIn(tween(200)),
+            exit = fadeOut(tween(400)),
+            modifier = Modifier.align(Alignment.TopCenter).padding(top = 120.dp),
+        ) {
+            Text(
+                notice.orEmpty(),
+                style = MaterialTheme.typography.titleSmall,
+                color = Color.White,
+                modifier = Modifier
+                    .background(Color.Black.copy(alpha = 0.72f), RoundedCornerShape(50))
+                    .padding(horizontal = 20.dp, vertical = 10.dp),
+            )
+        }
+
         error?.let { ErrorOverlay(it, Modifier.align(Alignment.Center)) }
     }
 }
@@ -622,6 +749,7 @@ private fun Player.togglePlayPause() {
 private fun Osd(
     title: String,
     sourceLabel: String?,
+    together: String?,
     isPlaying: Boolean,
     position: Long,
     duration: Long,
@@ -657,6 +785,18 @@ private fun Osd(
                     color = Color.White,
                 )
                 if (sourceLabel != null) SpecBadge(sourceLabel)
+            }
+            if (together != null) {
+                Text(
+                    together,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = ShieldColors.Accent,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(top = 44.dp, end = 56.dp)
+                        .background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(50))
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                )
             }
         }
 

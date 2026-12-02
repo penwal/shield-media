@@ -276,6 +276,7 @@ private fun DetailsHero(env: PlexEnv, item: PlexItem, vm: PlexDetailsViewModel, 
                 )
             }
         }
+        TogetherHint()
         val credits = listOfNotNull(
             item.genres.take(3).joinToString(", ") { it.tag }.ifBlank { null },
             item.directors.firstOrNull()?.let { "Directed by ${it.tag}" },
@@ -384,4 +385,20 @@ private fun CastRow(env: PlexEnv, item: PlexItem) {
             }
         }
     }
+}
+
+/** While hosting a watch-together room: Play here opens it for everyone in the room. */
+@Composable
+private fun TogetherHint() {
+    val together = com.logan.shieldmedia.together.LocalWatchTogether.current ?: return
+    val status by together.status.collectAsState()
+    val room = status as? com.logan.shieldmedia.together.TogetherStatus.InRoom ?: return
+    if (!room.hosting) return
+    val others = room.people.count { !it.isMe }
+    Text(
+        if (others == 0) "Watch together: Play opens this for everyone who joins your room."
+        else "Watch together: Play opens this for everyone in your room ($others ${if (others == 1) "friend" else "friends"}).",
+        style = MaterialTheme.typography.titleSmall,
+        color = ShieldColors.Accent,
+    )
 }

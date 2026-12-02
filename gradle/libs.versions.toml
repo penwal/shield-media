@@ -13,6 +13,8 @@ media3 = "1.9.4"
 okhttp = "5.5.1"
 kotlinxSerialization = "1.12.0"
 jellyfinFfmpeg = "1.9.0+1"
+openwatchparty = "1.1.2"
+ktor = "3.6.0"
 
 [libraries]
 androidx-compose-bom = { module = "androidx.compose:compose-bom", version.ref = "composeBom" }
@@ -36,6 +38,8 @@ androidx-media3-ui = { module = "androidx.media3:media3-ui", version.ref = "medi
 jellyfin-media3-ffmpeg = { module = "org.jellyfin.media3:media3-ffmpeg-decoder", version.ref = "jellyfinFfmpeg" }
 okhttp = { module = "com.squareup.okhttp3:okhttp", version.ref = "okhttp" }
 okhttp-logging = { module = "com.squareup.okhttp3:logging-interceptor", version.ref = "okhttp" }
+openwatchparty = { module = "party.openwatch:openwatchparty", version.ref = "openwatchparty" }
+ktor-client-okhttp = { module = "io.ktor:ktor-client-okhttp", version.ref = "ktor" }
 kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "kotlinxSerialization" }
 
 [plugins]

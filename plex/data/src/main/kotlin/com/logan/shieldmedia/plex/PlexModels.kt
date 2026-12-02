@@ -123,6 +123,8 @@ data class PlexItem(
     val grandparentArt: String? = null,
     val parentTitle: String? = null,
     val grandparentTitle: String? = null,
+    /** The show's Plex guid (episodes), e.g. "plex://show/5d9c...". */
+    val grandparentGuid: String? = null,
     val parentRatingKey: String? = null,
     val grandparentRatingKey: String? = null,
     val index: Int? = null,
@@ -156,6 +158,8 @@ data class PlexItem(
     @SerialName("Marker") val markers: List<PlexMarker> = emptyList(),
     /** Every score the server has (IMDb, TMDB, Rotten Tomatoes...), on single-item requests. */
     @SerialName("Rating") val ratings: List<PlexRating> = emptyList(),
+    /** Catalogue ids (imdb://tt..., tmdb://..., tvdb://...), on single-item requests. */
+    @SerialName("Guid") val externalIds: List<PlexGuid> = emptyList(),
 ) {
     val isWatched: Boolean
         get() = if (leafCount != null) (viewedLeafCount ?: 0) >= leafCount else (viewCount ?: 0) > 0
@@ -183,6 +187,35 @@ data class PlexItem(
 
 @Serializable
 data class PlexTag(val tag: String)
+
+@Serializable
+data class PlexGuid(val id: String = "")
+
+/** Someone on the account's Plex friends list. [uuid] is their Plex account id (as in /api/v2/user). */
+data class PlexFriend(
+    val uuid: String,
+    val title: String?,
+    val username: String?,
+    val thumb: String?,
+)
+
+/** plex.tv's friends service (community.plex.tv GraphQL): allFriendsV2. */
+@Serializable
+internal data class FriendsResponse(val data: FriendsData? = null)
+
+@Serializable
+internal data class FriendsData(val allFriendsV2: List<FriendEntry> = emptyList())
+
+@Serializable
+internal data class FriendEntry(val user: FriendUser? = null)
+
+@Serializable
+internal data class FriendUser(
+    val id: String = "",
+    val username: String? = null,
+    val displayName: String? = null,
+    val avatar: String? = null,
+)
 
 /** A title in Plex's online metadata (metadata.provider.plex.tv): just what spots a major release. */
 @Serializable

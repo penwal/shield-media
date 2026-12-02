@@ -287,6 +287,8 @@ fun PlayerScreen(
                 override val paused: Boolean get() = player.paused.value
                 override val buffering: Boolean get() = player.loaded.value && player.buffering.value
                 override val ready: Boolean get() = player.loaded.value
+                // Passthrough sends the audio untouched, so it can't be sped up or slowed down.
+                override val canSetRate: Boolean get() = !config.audioPassthrough
                 override suspend fun play() = player.play()
                 override suspend fun pause() = player.pause()
                 override suspend fun setRate(rate: Double) = player.setProperty("speed", rate.toString())

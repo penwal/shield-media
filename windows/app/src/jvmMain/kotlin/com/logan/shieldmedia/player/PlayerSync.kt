@@ -14,6 +14,8 @@ interface SyncedPlayer {
     val buffering: Boolean
     /** The file is open and showing a picture. */
     val ready: Boolean
+    /** Small speed changes keep it in step smoothly; without them (audio passthrough) it only seeks. */
+    val canSetRate: Boolean get() = true
 
     suspend fun play()
     suspend fun pause()

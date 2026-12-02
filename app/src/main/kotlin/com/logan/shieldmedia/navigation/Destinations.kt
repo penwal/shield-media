@@ -13,5 +13,6 @@ enum class Destination(val route: String, val label: String, @DrawableRes val ic
     LiveTv("live", "Live TV", ShieldIcons.Live),
     IptvVod("iptv_vod", "Movies & Series", ShieldIcons.Vod),
     Search("search", "Search", ShieldIcons.Search),
+    Together("together", "Watch together", ShieldIcons.Together),
     Settings("settings", "Settings", ShieldIcons.Settings),
 }

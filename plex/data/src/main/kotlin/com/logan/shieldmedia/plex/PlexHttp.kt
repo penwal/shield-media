@@ -7,6 +7,7 @@ import kotlinx.serialization.DeserializationStrategy
 import kotlinx.serialization.json.Json
 import okhttp3.HttpUrl
 import okhttp3.OkHttpClient
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 
@@ -57,6 +58,15 @@ internal class PlexHttp(private val client: OkHttpClient) {
         deserializer: DeserializationStrategy<T>,
     ): T = execute(url, "POST", info, token, client).let { plexJson.decodeFromString(deserializer, it) }
 
+    /** POSTs [json] (plex.tv's GraphQL services) and decodes the answer. */
+    suspend fun <T> postJson(
+        url: HttpUrl,
+        info: PlexClientInfo,
+        token: String?,
+        json: String,
+        deserializer: DeserializationStrategy<T>,
+    ): T = execute(url, "POST", info, token, client, json).let { plexJson.decodeFromString(deserializer, it) }
+
     /** Fire-and-check request whose body we don't need (timeline, scrobble). */
     suspend fun send(url: HttpUrl, info: PlexClientInfo, token: String?, method: String = "GET") {
         execute(url, method, info, token, client)
@@ -106,11 +116,17 @@ internal class PlexHttp(private val client: OkHttpClient) {
         info: PlexClientInfo,
         token: String?,
         client: OkHttpClient,
+        json: String? = null,
     ): String = withContext(Dispatchers.IO) {
+        val body = when {
+            json != null -> json.toByteArray().toRequestBody("application/json".toMediaType())
+            method == "POST" || method == "PUT" -> ByteArray(0).toRequestBody()
+            else -> null
+        }
         val request = Request.Builder()
             .url(url)
             .apply { headers(info, token).forEach { (k, v) -> header(k, v) } }
-            .method(method, if (method == "POST" || method == "PUT") ByteArray(0).toRequestBody() else null)
+            .method(method, body)
             .build()
         client.newCall(request).execute().use { response ->
             val body = response.body.string()

@@ -14,6 +14,7 @@ import com.logan.shieldmedia.iptv.IptvVodRepository
 import com.logan.shieldmedia.plex.PlexLibrary
 import com.logan.shieldmedia.plex.PlexSession
 import com.logan.shieldmedia.settings.SettingsRepository
+import com.logan.shieldmedia.together.WatchTogether
 import com.logan.shieldmedia.update.AppUpdater
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -34,6 +35,11 @@ class AppContainer(app: Application) {
     val iptv = IptvRepository(app, okHttp)
     val iptvVod = IptvVodRepository(app, iptv)
     val updater = AppUpdater(app, okHttp)
+    val together = WatchTogether(
+        plexSession,
+        plexLibrary,
+        appVersion = runCatching { app.packageManager.getPackageInfo(app.packageName, 0).versionName }.getOrNull() ?: "1",
+    )
 }
 
 class ShieldMediaApp : Application(), SingletonImageLoader.Factory {

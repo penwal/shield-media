@@ -369,7 +369,7 @@ class WatchTogether(
         override val paused: Boolean get() = player.paused
         override val buffering: Boolean get() = player.buffering
         override val firstFrameShown: Boolean get() = player.ready
-        override val canSetRate: Boolean get() = true
+        override val canSetRate: Boolean get() = player.canSetRate
         override val seekAccuracyMs: Long get() = 300
         override suspend fun play() = player.play()
         override suspend fun pause() = player.pause()
@@ -500,7 +500,8 @@ class WatchTogether(
         /** The room's ids say it's a different title from [item]. */
         private fun conflicts(media: Media, item: PlexItem): Boolean {
             val plex = media.ids["plex"] ?: return false
-            return item.guid != null && item.guid.startsWith("plex://") && item.guid != plex
+            val guid = item.guid ?: return false
+            return guid.startsWith("plex://") && guid != plex
         }
 
         /** Room text: one line, no control characters. */
