@@ -315,12 +315,21 @@ private fun RootGraph(container: AppContainer, rootNav: NavHostController) {
             val ratingKey = entry.str("ratingKey").orEmpty()
             VaultMusicEffect() // still in the vault: keep the music going
             PlexGate(container.plexSession, container.plexLibrary, onSignIn = { rootNav.navigate(PLEX_SIGN_IN_ROUTE) }) { env ->
-                PlexDetailsScreen(
+                val playFeature: (String, Boolean) -> Unit = { key, fromStart -> rootNav.navigate("feature/$key?fromStart=$fromStart") }
+                // Films get the Blu-Ray page (the back of the case); anything else, the regular one.
+                com.logan.shieldmedia.plex.ui.BluRayDetailsScreen(
                     env,
                     ratingKey,
-                    container.downloads,
-                    onOpen = { rootNav.navigate("vault_item/${it.ratingKey}") },
-                    onPlay = { key, fromStart -> rootNav.navigate("feature/$key?fromStart=$fromStart") },
+                    onPlay = playFeature,
+                    fallback = {
+                        PlexDetailsScreen(
+                            env,
+                            ratingKey,
+                            container.downloads,
+                            onOpen = { rootNav.navigate("vault_item/${it.ratingKey}") },
+                            onPlay = playFeature,
+                        )
+                    },
                 )
             }
         }

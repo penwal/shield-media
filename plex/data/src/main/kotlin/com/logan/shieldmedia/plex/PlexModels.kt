@@ -191,6 +191,16 @@ data class PlexTag(val tag: String)
 @Serializable
 data class PlexGuid(val id: String = "")
 
+/** One of the backgrounds Plex keeps for a title (/library/metadata/{key}/arts). */
+@Serializable
+data class PlexArt(val key: String = "", val thumb: String? = null, val selected: Boolean? = null)
+
+@Serializable
+internal data class ArtsResponse(@SerialName("MediaContainer") val container: ArtsContainer)
+
+@Serializable
+internal data class ArtsContainer(@SerialName("Metadata") val metadata: List<PlexArt> = emptyList())
+
 /** Someone on the account's Plex friends list. [uuid] is their Plex account id (as in /api/v2/user). */
 data class PlexFriend(
     val uuid: String,

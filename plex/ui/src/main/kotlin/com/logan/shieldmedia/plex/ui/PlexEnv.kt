@@ -28,6 +28,9 @@ class PlexEnv(val library: PlexLibrary, val server: ActiveServer) {
     fun posterLarge(item: PlexItem): String? = library.imageUrl(server, item.posterPath(), 800, 1200)
     fun landscape(item: PlexItem): String? = library.imageUrl(server, item.landscapePath(), 520, 293)
     fun backdrop(item: PlexItem?): String? = item?.let { library.imageUrl(server, it.artPath(), 1920, 1080) }
+    /** A second background for [item] (not the one shown behind it), for the Blu-Ray disc's print. */
+    suspend fun secondaryBackdrop(item: PlexItem): String? =
+        library.secondaryArt(server, item.ratingKey)?.let { library.imageUrl(server, it, 1280, 720) }
     fun logo(item: PlexItem): String? = library.imageUrl(server, item.clearLogo, 900, 360)
     fun person(path: String?): String? = library.imageUrl(server, path, 200, 200)
 

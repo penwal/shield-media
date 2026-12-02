@@ -14,6 +14,8 @@ class PlexLibrary(private val session: PlexSession) {
     // Kept for the whole run, so a library's filter bar is complete the moment it opens.
     private val genreCache = ConcurrentHashMap<String, List<LibrarySection>>()
     private val collectionCache = ConcurrentHashMap<String, List<PlexItem>>()
+    /** Title -> a background other than the one Plex shows ("" when it has only one). */
+    private val altArtCache = ConcurrentHashMap<String, String>()
     /** Plex guid -> whether it's a major release (see [majorTitles]). */
     private val majorCache = ConcurrentHashMap<String, Boolean>()
 
@@ -136,6 +138,21 @@ class PlexLibrary(private val session: PlexSession) {
     suspend fun item(server: ActiveServer, ratingKey: String): PlexItem? =
         server.container("/library/metadata/$ratingKey", "includeImages" to 1, "includeMarkers" to 1, "includeGuids" to 1)
             .metadata.firstOrNull()
+
+    /**
+     * A background for the title other than the one Plex shows (Plex keeps several for most
+     * films), as a path for [imageUrl]. Null when it only has the one.
+     */
+    suspend fun secondaryArt(server: ActiveServer, ratingKey: String): String? {
+        val cacheKey = "${server.id}/$ratingKey"
+        altArtCache[cacheKey]?.let { return it.ifEmpty { null } }
+        val arts = runCatching {
+            http.get(server.url("/library/metadata/$ratingKey/arts"), session.clientInfo, server.token, ArtsResponse.serializer()).container.metadata
+        }.getOrElse { return null }
+        val pick = arts.firstOrNull { it.selected != true }?.let { it.thumb ?: it.key }?.takeIf { it.isNotBlank() }
+        altArtCache[cacheKey] = pick.orEmpty()
+        return pick
+    }
 
     suspend fun children(server: ActiveServer, ratingKey: String): List<PlexItem> =
         server.container("/library/metadata/$ratingKey/children", "includeImages" to 1).metadata
