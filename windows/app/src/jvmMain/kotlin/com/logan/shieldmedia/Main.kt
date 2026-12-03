@@ -47,6 +47,13 @@ import org.jetbrains.compose.resources.painterResource
 import java.awt.Dimension
 
 fun main() {
+    // Anything the app doesn't handle goes into the log file with its stack trace.
+    val previousHandler = Thread.getDefaultUncaughtExceptionHandler()
+    Thread.setDefaultUncaughtExceptionHandler { thread, error ->
+        com.logan.shieldmedia.platform.Log.crash(thread.name, error)
+        previousHandler?.uncaughtException(thread, error)
+    }
+    com.logan.shieldmedia.platform.Log.i("App", "Plex Reforged ${com.logan.shieldmedia.platform.APP_VERSION} on ${System.getProperty("os.name")} ${System.getProperty("os.version")}")
     val container = AppContainer()
     val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     appScope.launch { container.plexSession.start() }

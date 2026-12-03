@@ -48,6 +48,9 @@ sealed interface MpvEnd {
     data class Failed(val message: String) : MpvEnd
 }
 
+/** How long a pause/play request outranks mpv's reports of the state from before it. */
+private const val PAUSE_CONFIRM_NS = 1_500_000_000L
+
 /**
  * One libmpv instance, wrapped for Compose: everything the UI shows is a [StateFlow], updated
  * from mpv's event thread. Video goes into a native window handle given to [attach] (mpv draws
@@ -235,13 +238,29 @@ class MpvPlayer(
                 add("http-header-fields=" + headers.entries.joinToString(",") { (k, v) -> "$k: ${v.replace(",", "\\,")}" })
             }
         }.joinToString(",")
-        setProperty("pause", if (startPaused) "yes" else "no")
+        setPaused(startPaused)
         if (opts.isEmpty()) command("loadfile", url, "replace") else command("loadfile", url, "replace", "-1", opts)
     }
 
-    fun play() = setProperty("pause", "no")
-    fun pause() = setProperty("pause", "yes")
-    fun togglePause() = setProperty("pause", if (_paused.value) "no" else "yes")
+    fun play() = setPaused(false)
+    fun pause() = setPaused(true)
+    fun togglePause() = setPaused(!_paused.value)
+
+    /**
+     * Pauses or plays, and says so straight away: mpv confirms a moment later, and a watch-together
+     * room that read the old state in between took it for the viewer pressing play (or pause) and
+     * sent it to everyone, so two players could keep undoing each other.
+     */
+    private fun setPaused(paused: Boolean) {
+        pauseRequest = paused
+        pauseRequestedAt = System.nanoTime()
+        _paused.value = paused
+        setProperty("pause", if (paused) "yes" else "no")
+    }
+
+    /** The last pause/play asked for, until mpv agrees (or a moment has passed). */
+    @Volatile private var pauseRequest: Boolean? = null
+    @Volatile private var pauseRequestedAt = 0L
     fun stop() = command("stop")
 
     /** Exact seek to [ms]. */
@@ -314,7 +333,17 @@ class MpvPlayer(
             "time-pos" -> double()?.let { _position.value = (it * 1000).toLong() }
             "duration" -> _duration.value = double()?.let { (it * 1000).toLong() } ?: 0L
             "demuxer-cache-time" -> double()?.let { _buffered.value = (it * 1000).toLong() }
-            "pause" -> _paused.value = flag()
+            "pause" -> {
+                val now = flag()
+                val asked = pauseRequest
+                // mpv reports changes in order, so one that disagrees with a fresh request is from
+                // before it: not the player's state any more.
+                val fresh = asked != null && System.nanoTime() - pauseRequestedAt < PAUSE_CONFIRM_NS
+                if (asked == null || asked == now || !fresh) {
+                    pauseRequest = null
+                    _paused.value = now
+                }
+            }
             "paused-for-cache", "seeking" -> _buffering.value = flag() || getProperty("paused-for-cache") == "yes"
             "dwidth", "dheight" -> {
                 val w = getProperty("dwidth")?.toIntOrNull()

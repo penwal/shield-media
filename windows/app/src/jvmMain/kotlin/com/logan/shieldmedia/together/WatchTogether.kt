@@ -256,8 +256,11 @@ class WatchTogether(
                 }
             }
             is PartyEvent.ParticipantLeft -> _notices.tryEmit("${e.participant.name} left")
-            is PartyEvent.Action -> if (!e.byMe) {
+            is PartyEvent.Action -> if (e.byMe) {
+                Log.i(TAG, "Room: I sent ${e.kind} (at ${e.room.positionMs / 1000}s)")
+            } else {
                 val name = e.by?.name ?: "Someone"
+                Log.i(TAG, "Room: ${e.kind} from someone else (at ${e.room.positionMs / 1000}s)")
                 when (e.kind) {
                     "play" -> "$name pressed play"
                     "pause" -> "$name paused"
