@@ -441,19 +441,9 @@ fun LivePlayerScreen(
     }
     LaunchedEffect(covered) { player.volume = if (covered) 0f else 1f }
 
-    // Full screen, or in the guide's window (off to the side while a panel covers that).
-    val density = androidx.compose.ui.platform.LocalDensity.current
-    val slot = LiveSession.slot.takeIf { !LiveSession.slotHidden }
-    val placement = when {
-        !minimized -> Modifier.fillMaxSize()
-        slot != null -> with(density) {
-            val origin = LiveSession.layerOrigin
-            Modifier
-                .offset { androidx.compose.ui.unit.IntOffset((slot.left - origin.x).toInt(), (slot.top - origin.y).toInt()) }
-                .size(slot.width.toDp(), slot.height.toDp())
-        }
-        else -> Modifier.offset { androidx.compose.ui.unit.IntOffset(-10_000, -10_000) }.size(160.dp, 90.dp)
-    }
+    // Full screen, or in the guide's window (off to the side while a panel covers that),
+    // zooming between the two.
+    val placement = livePlacement(minimized)
     Box(
         placement
             .background(Color.Black)

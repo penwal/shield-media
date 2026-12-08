@@ -1,10 +1,20 @@
 package com.logan.shieldmedia.iptv.ui
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.unit.Constraints
+import kotlin.math.roundToInt
 import com.logan.shieldmedia.iptv.Channel
 import com.logan.shieldmedia.iptv.ChannelFilter
 
@@ -60,3 +70,39 @@ object LiveSession {
         playing = null
     }
 }
+
+private const val ZOOM_MS = 380
+
+/**
+ * Where the live player sits: full screen, or in the guide's preview window, zooming between the
+ * two when [minimized] changes (out on Back, in on going full screen). Goes off screen while the
+ * window is covered by a panel. The animation is read at layout time, so each frame only moves
+ * and resizes the picture.
+ */
+@Composable
+internal fun livePlacement(minimized: Boolean): Modifier {
+    val zoom = remember { Animatable(if (minimized) 0f else 1f) }
+    LaunchedEffect(minimized) { zoom.animateTo(if (minimized) 0f else 1f, tween(ZOOM_MS, easing = FastOutSlowInEasing)) }
+    val slot = LiveSession.slot.takeIf { !LiveSession.slotHidden }
+    val origin = LiveSession.layerOrigin
+    if (slot == null && minimized) {
+        return Modifier.layout { measurable, _ ->
+            val p = measurable.measure(Constraints.fixed(160, 90))
+            layout(p.width, p.height) { p.place(-10_000, -10_000) }
+        }
+    }
+    return Modifier.layout { measurable, constraints ->
+        val fullW = constraints.maxWidth
+        val fullH = constraints.maxHeight
+        val t = zoom.value
+        val from = slot?.translate(-origin.x, -origin.y) ?: Rect(0f, 0f, fullW.toFloat(), fullH.toFloat())
+        val w = lerp(from.width, fullW.toFloat(), t).roundToInt().coerceAtLeast(1)
+        val h = lerp(from.height, fullH.toFloat(), t).roundToInt().coerceAtLeast(1)
+        val x = lerp(from.left, 0f, t).roundToInt()
+        val y = lerp(from.top, 0f, t).roundToInt()
+        val p = measurable.measure(Constraints.fixed(w, h))
+        layout(fullW, fullH) { p.place(x, y) }
+    }
+}
+
+private fun lerp(a: Float, b: Float, t: Float) = a + (b - a) * t

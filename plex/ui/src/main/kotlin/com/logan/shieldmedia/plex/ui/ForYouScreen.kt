@@ -29,11 +29,11 @@ import com.logan.shieldmedia.designsystem.PivotScroll
 import com.logan.shieldmedia.designsystem.PosterCard
 import com.logan.shieldmedia.designsystem.RestoreFocus
 import com.logan.shieldmedia.designsystem.SecondaryButton
-import com.logan.shieldmedia.designsystem.SkeletonRow
 import com.logan.shieldmedia.designsystem.Spacing
 import com.logan.shieldmedia.designsystem.focusMemory
 import com.logan.shieldmedia.plex.ForYouRow
 import com.logan.shieldmedia.plex.PlexItem
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -55,6 +55,8 @@ class PlexForYouViewModel(private val env: PlexEnv) : ViewModel() {
 
     /** Again each time the page is shown, so a movie just finished drops out (once the half-hour cache turns). */
     fun refresh() = viewModelScope.launch {
+        val firstTime = _rows.value is Loadable.Loading
+        val startedAt = System.currentTimeMillis()
         runCatching {
             val movies = env.library.sections(env.server).filter { it.type == "movie" }
             env.library.forYou(
@@ -63,6 +65,10 @@ class PlexForYouViewModel(private val env: PlexEnv) : ViewModel() {
                 candidateSections = movies.filterNot { isPremiumLibrary(it.title) }.map { it.key },
             )
         }.onSuccess { rows ->
+            // Usually ready already (worked out in the background after Home): then straight in.
+            // Otherwise the loading page stays long enough to read, never a flash.
+            val took = System.currentTimeMillis() - startedAt
+            if (firstTime && took > READY_MS) delay((MIN_LOADING_MS - took).coerceAtLeast(0))
             lastRows[env.key] = rows
             _rows.value = Loadable.Ready(rows)
             if (focused == null) focused = rows.firstPick()
@@ -71,6 +77,10 @@ class PlexForYouViewModel(private val env: PlexEnv) : ViewModel() {
         }
     }
 }
+
+private const val MIN_LOADING_MS = 2_400L
+/** Picks that come back this fast were already worked out: no loading page to wait through. */
+private const val READY_MS = 400L
 
 private val lastRows = java.util.concurrent.ConcurrentHashMap<String, List<ForYouRow>>()
 
@@ -88,13 +98,8 @@ fun PlexForYouScreen(env: PlexEnv, onOpen: (PlexItem) -> Unit) {
     Box(Modifier.fillMaxSize()) {
         Backdrop(env.backdrop(vm.focused?.first))
         when (val s = state) {
-            Loadable.Loading -> Column(
-                Modifier.fillMaxSize().padding(top = 300.dp),
-                verticalArrangement = Arrangement.spacedBy(Spacing.RowGap),
-            ) {
-                SkeletonRow()
-                SkeletonRow()
-            }
+            // The first time takes a moment (it reads the whole library): no rows until they're ready.
+            Loadable.Loading -> ForYouLoading()
             is Loadable.Failed -> MessageState(
                 "Couldn't load your picks",
                 s.message,

@@ -80,7 +80,6 @@ import com.logan.shieldmedia.designsystem.ShieldColors
 import com.logan.shieldmedia.designsystem.ShieldIcon
 import com.logan.shieldmedia.designsystem.ShieldIcons
 import com.logan.shieldmedia.designsystem.SkeletonRow
-import com.logan.shieldmedia.designsystem.Spacing
 import com.logan.shieldmedia.iptv.Channel
 import com.logan.shieldmedia.iptv.ChannelFilter
 import com.logan.shieldmedia.iptv.IptvRepository
@@ -91,7 +90,8 @@ import kotlinx.coroutines.delay
 import java.util.Date
 
 private val RowHeight = 60.dp
-private val ChannelColumn = 210.dp
+private val ChannelColumn = 196.dp
+private val GuideStart = 28.dp
 
 /** Plays [channel] with the guide's current filter as the zapping list. */
 typealias LivePlayHandler = (channel: Channel, filter: ChannelFilter) -> Unit
@@ -150,7 +150,7 @@ private fun Guide(vm: GuideViewModel, channels: List<Channel>, onPlay: LivePlayH
     val listState = rememberLazyListState()
 
     LaunchedEffect(Unit) {
-        if (vm.windowStart + WINDOW_MS < System.currentTimeMillis()) vm.jumpToNow()
+        if (vm.windowStart + vm.windowMs < System.currentTimeMillis()) vm.jumpToNow()
         withFrameNanos { }
         runCatching { gridFocus.requestFocus() }
     }
@@ -231,78 +231,81 @@ private fun Guide(vm: GuideViewModel, channels: List<Channel>, onPlay: LivePlayH
             }
         },
     ) {
-        Column(Modifier.fillMaxSize()) {
-            GuideHeader(vm, now, gridFocused, onFullScreen = { LiveSession.playing?.let { watchLive(it, fullScreen = true) } })
-            Row(
-                Modifier.fillMaxWidth().padding(start = Spacing.ScreenH, end = 24.dp, top = 4.dp, bottom = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                ShieldChip(
-                    selected = false,
-                    onClick = { groupPanel = true },
-                    modifier = Modifier.width(ChannelColumn - 16.dp).focusRequester(chipFocus),
-                ) {
-                    Text(vm.filter.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-                Spacer(Modifier.width(16.dp))
-                TimeRuler(vm.windowStart, Modifier.weight(1f))
-                TimeButton(Icons.Filled.ChevronLeft, "Earlier") { vm.shiftWindow(forward = false) }
-                ShieldChip(selected = false, onClick = { vm.jumpToNow() }) { Text("Now") }
-                TimeButton(Icons.Filled.ChevronRight, "Later") { vm.shiftWindow(forward = true) }
-                Spacer(Modifier.width(8.dp))
-                ShieldChip(selected = false, onClick = { searchOpen = true }) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        ShieldIcon(ShieldIcons.Search, contentDescription = null, size = 16.dp)
-                        Text("Search")
-                    }
-                }
-            }
-            BoxWithConstraints(
-                Modifier
-                    .fillMaxSize()
-                    .onFocusChanged { gridFocused = it.isFocused }
-                    .focusRequester(gridFocus)
-                    .onPreviewKeyEvent { event ->
-                        if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                        when (event.key) {
-                            // Enter plays; the context-menu key opens options for the programme and channel.
-                            Key.Enter, Key.NumPadEnter -> { playFocused(); true }
-                            Key.Menu -> { programMenu = true; true }
-                            Key.DirectionDown -> { vm.moveRow(1); true }
-                            Key.DirectionUp -> {
-                                if (vm.focusedRow == 0) runCatching { chipFocus.requestFocus() } else vm.moveRow(-1)
-                                true
-                            }
-                            Key.DirectionRight -> { vm.moveTime(forward = true); true }
-                            Key.DirectionLeft -> {
-                                // At the start of the timeline, Left falls through to the menu.
-                                val before = vm.focusedTime
-                                vm.moveTime(forward = false)
-                                before != vm.focusedTime
-                            }
-                            Key.ChannelUp, Key.PageUp -> { vm.moveRow(-6); true }
-                            Key.ChannelDown, Key.PageDown -> { vm.moveRow(6); true }
-                            else -> false
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+            // The preview grows with the window.
+            val panelWidth = (maxWidth * 0.3f).coerceIn(360.dp, 560.dp)
+            Row(Modifier.fillMaxSize()) {
+                Column(Modifier.weight(1f).fillMaxHeight()) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(start = GuideStart, top = 20.dp, bottom = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        ShieldChip(
+                            selected = false,
+                            onClick = { groupPanel = true },
+                            modifier = Modifier.width(ChannelColumn).focusRequester(chipFocus),
+                        ) {
+                            Text(vm.filter.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
+                        Spacer(Modifier.width(16.dp))
+                        TimeRuler(vm.windowStart, vm.windowSlots, Modifier.weight(1f))
                     }
-                    .focusable(),
-            ) {
-                val stripWidth = maxWidth - ChannelColumn - Spacing.ScreenH - 24.dp
-                LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
-                    itemsIndexed(channels, key = { _, ch -> ch.id }) { index, channel ->
-                        GuideRow(
-                            vm = vm,
-                            channel = channel,
-                            row = index,
-                            rowFocused = index == vm.focusedRow,
-                            stripWidth = stripWidth,
-                            now = now,
-                            onPlay = ::playFocused,
-                            onOptions = { programMenu = true },
-                        )
+                    BoxWithConstraints(
+                        Modifier
+                            .fillMaxSize()
+                            .onFocusChanged { gridFocused = it.isFocused }
+                            .focusRequester(gridFocus)
+                            .onPreviewKeyEvent { event ->
+                                if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                                when (event.key) {
+                                    // Enter plays; the context-menu key opens options for the programme and channel.
+                                    Key.Enter, Key.NumPadEnter -> { playFocused(); true }
+                                    Key.Menu -> { programMenu = true; true }
+                                    Key.DirectionDown -> { vm.moveRow(1); true }
+                                    Key.DirectionUp -> {
+                                        if (vm.focusedRow == 0) runCatching { chipFocus.requestFocus() } else vm.moveRow(-1)
+                                        true
+                                    }
+                                    Key.DirectionRight -> { vm.moveTime(forward = true); true }
+                                    Key.DirectionLeft -> {
+                                        // At the start of the timeline, Left falls through to the menu.
+                                        val before = vm.focusedTime
+                                        vm.moveTime(forward = false)
+                                        before != vm.focusedTime
+                                    }
+                                    Key.ChannelUp, Key.PageUp -> { vm.moveRow(-6); true }
+                                    Key.ChannelDown, Key.PageDown -> { vm.moveRow(6); true }
+                                    else -> false
+                                }
+                            }
+                            .focusable(),
+                    ) {
+                        val stripWidth = maxWidth - ChannelColumn - GuideStart - 16.dp
+                        // Beside the preview a narrow window shows an hour instead of two.
+                        val slots = if (stripWidth < 420.dp) 2 else 4
+                        LaunchedEffect(slots) { vm.fitWindow(slots) }
+                        LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
+                            itemsIndexed(channels, key = { _, ch -> ch.id }) { index, channel ->
+                                GuideRow(
+                                    vm = vm,
+                                    channel = channel,
+                                    row = index,
+                                    rowFocused = index == vm.focusedRow,
+                                    stripWidth = stripWidth,
+                                    now = now,
+                                    onPlay = ::playFocused,
+                                    onOptions = { programMenu = true },
+                                )
+                            }
+                        }
+                        NowLine(vm.windowStart, vm.windowMs, now, stripWidth)
                     }
                 }
-                NowLine(vm.windowStart, now, stripWidth)
+                GuidePanel(
+                    vm, now, gridFocused, panelWidth,
+                    onFullScreen = { LiveSession.playing?.let { watchLive(it, fullScreen = true) } },
+                    onSearch = { searchOpen = true },
+                )
             }
         }
 
@@ -461,126 +464,171 @@ private fun Guide(vm: GuideViewModel, channels: List<Channel>, onPlay: LivePlayH
     }
 }
 
-/** The focused programme in detail, like the top of TiviMate's guide. */
+/**
+ * The right-hand column: the clock, the live preview (the player draws itself over that spot,
+ * see LiveSession) or the focused channel's logo, then the focused programme in detail.
+ */
 @Composable
-private fun GuideHeader(vm: GuideViewModel, now: Long, gridFocused: Boolean, onFullScreen: () -> Unit) {
+private fun GuidePanel(vm: GuideViewModel, now: Long, gridFocused: Boolean, width: Dp, onFullScreen: () -> Unit, onSearch: () -> Unit) {
     val channel = vm.focusedChannel()
     val program = vm.focusedProgram()?.takeIf { it.title.isNotEmpty() }
     val live = LiveSession.request != null
     val playing = LiveSession.playing
-    Row(
+
+    Column(
         Modifier
-            .fillMaxWidth()
-            .height(if (live) 176.dp else 150.dp)
-            .padding(start = Spacing.ScreenH, end = 32.dp, top = if (live) 16.dp else 28.dp),
+            .width(width + 20.dp + 28.dp)
+            .fillMaxHeight()
+            .padding(start = 20.dp, end = 28.dp, top = 20.dp),
     ) {
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(
-                program?.title ?: channel?.name.orEmpty(),
-                style = MaterialTheme.typography.headlineSmall,
-                color = ShieldColors.OnSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            if (program != null) {
-                val live = program.isAiring(now)
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    if (!live && channel != null && vm.hasCatchup(channel, program, now)) {
-                        Text(
-                            "CATCH-UP",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = ShieldColors.Background,
-                            modifier = Modifier.background(ShieldColors.OnSurface, RoundedCornerShape(4.dp)).padding(horizontal = 6.dp, vertical = 1.dp),
-                        )
-                    }
-                    if (live) {
-                        Text(
-                            "LIVE",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = ShieldColors.OnAccent,
-                            modifier = Modifier.background(ShieldColors.Accent, RoundedCornerShape(4.dp)).padding(horizontal = 6.dp, vertical = 1.dp),
-                        )
-                    }
-                    Text(
-                        listOfNotNull(
-                            "${formatClock(program.start)} – ${formatClock(program.stop)}",
-                            "${(program.stop - program.start) / 60_000} min",
-                            channel?.name,
-                        ).joinToString("  ·  "),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = ShieldColors.OnSurfaceMuted,
-                    )
+        // Timeline and search controls, then the clock.
+        Row(Modifier.fillMaxWidth().height(40.dp), verticalAlignment = Alignment.CenterVertically) {
+            TimeButton(Icons.Filled.ChevronLeft, "Earlier") { vm.shiftWindow(forward = false) }
+            ShieldChip(selected = false, onClick = { vm.jumpToNow() }) { Text("Now") }
+            TimeButton(Icons.Filled.ChevronRight, "Later") { vm.shiftWindow(forward = true) }
+            Spacer(Modifier.width(8.dp))
+            ShieldChip(selected = false, onClick = onSearch) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    ShieldIcon(ShieldIcons.Search, contentDescription = null, size = 16.dp)
+                    Text("Search")
                 }
-                program.description?.let {
-                    Text(
-                        it,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = ShieldColors.OnSurfaceMuted,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            } else if (channel != null) {
-                Text("No guide information", style = MaterialTheme.typography.bodyMedium, color = ShieldColors.OnSurfaceFaint)
+            }
+            Spacer(Modifier.weight(1f))
+            Text(formatClock(now), style = MaterialTheme.typography.titleLarge, color = ShieldColors.OnSurface)
+        }
+        Spacer(Modifier.height(10.dp))
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .aspectRatio(16f / 9f)
+                .background(if (live) Color.Black else ShieldColors.Surface, RoundedCornerShape(8.dp))
+                .onGloballyPositioned { LiveSession.slot = it.boundsInRoot() },
+            contentAlignment = Alignment.Center,
+        ) {
+            if (!live && channel != null) {
+                AsyncImage(
+                    model = channel.logo,
+                    contentDescription = null,
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.fillMaxSize(0.42f),
+                )
             }
         }
+        if (live) {
+            val interaction = remember { MutableInteractionSource() }
+            val hovered by interaction.collectIsHoveredAsState()
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(top = 6.dp)
+                    .hoverable(interaction)
+                    .shieldClickable(interaction, onFullScreen),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(
+                    playing?.let { "Now playing  ${it.number}  ${it.name}" }.orEmpty(),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = ShieldColors.OnSurfaceMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    if (gridFocused && channel?.id == playing?.id) "Enter: full screen" else "Full screen",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = if (hovered) ShieldColors.OnSurface else ShieldColors.Accent,
+                )
+                androidx.compose.material3.Icon(
+                    Icons.Filled.Fullscreen,
+                    contentDescription = null,
+                    tint = if (hovered) ShieldColors.OnSurface else ShieldColors.Accent,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+        } else {
+            Text(
+                channel?.let { "Click or press Enter to watch ${it.name}" }.orEmpty(),
+                style = MaterialTheme.typography.labelMedium,
+                color = ShieldColors.OnSurfaceMuted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(top = 6.dp),
+            )
+        }
+        Spacer(Modifier.height(14.dp))
         Text(
-            formatClock(now),
+            program?.title ?: channel?.name.orEmpty(),
             style = MaterialTheme.typography.titleLarge,
             color = ShieldColors.OnSurface,
-            modifier = Modifier.padding(start = 24.dp),
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
         )
-        if (live) {
-            Spacer(Modifier.width(20.dp))
-            // The live player draws itself over this spot (LiveSession).
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Box(
-                    Modifier
-                        .height(128.dp)
-                        .aspectRatio(16f / 9f)
-                        .background(Color.Black, RoundedCornerShape(6.dp))
-                        .onGloballyPositioned { LiveSession.slot = it.boundsInRoot() },
-                )
-                val interaction = remember { MutableInteractionSource() }
-                val hovered by interaction.collectIsHoveredAsState()
-                Row(
-                    Modifier
-                        .width(228.dp)
-                        .hoverable(interaction)
-                        .shieldClickable(interaction, onFullScreen),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
+        if (program != null) {
+            val airing = program.isAiring(now)
+            Row(
+                Modifier.padding(top = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (!airing && channel != null && vm.hasCatchup(channel, program, now)) {
                     Text(
-                        playing?.let { "${it.number}  ${it.name}" }.orEmpty(),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = ShieldColors.OnSurfaceMuted,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Text(
-                        if (gridFocused && channel?.id == playing?.id) "Enter: full screen" else "Full screen",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = if (hovered) ShieldColors.OnSurface else ShieldColors.Accent,
-                    )
-                    androidx.compose.material3.Icon(
-                        Icons.Filled.Fullscreen,
-                        contentDescription = null,
-                        tint = if (hovered) ShieldColors.OnSurface else ShieldColors.Accent,
-                        modifier = Modifier.size(16.dp),
+                        "CATCH-UP",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = ShieldColors.Background,
+                        modifier = Modifier.background(ShieldColors.OnSurface, RoundedCornerShape(4.dp)).padding(horizontal = 6.dp, vertical = 1.dp),
                     )
                 }
+                if (airing) {
+                    Text(
+                        "LIVE",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = ShieldColors.OnAccent,
+                        modifier = Modifier.background(ShieldColors.Accent, RoundedCornerShape(4.dp)).padding(horizontal = 6.dp, vertical = 1.dp),
+                    )
+                }
+                Text(
+                    "${formatClock(program.start)} – ${formatClock(program.stop)}  ·  ${(program.stop - program.start) / 60_000} min",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = ShieldColors.OnSurfaceMuted,
+                    maxLines = 1,
+                )
             }
+            channel?.let {
+                Text(
+                    it.name,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = ShieldColors.OnSurfaceFaint,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(top = 4.dp),
+                )
+            }
+            program.description?.let {
+                Text(
+                    it,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = ShieldColors.OnSurfaceMuted,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(top = 10.dp).weight(1f, fill = false),
+                )
+            }
+        } else if (channel != null) {
+            Text(
+                "No guide information",
+                style = MaterialTheme.typography.bodyMedium,
+                color = ShieldColors.OnSurfaceFaint,
+                modifier = Modifier.padding(top = 6.dp),
+            )
         }
     }
 }
 
 @Composable
-private fun TimeRuler(windowStart: Long, modifier: Modifier) {
+private fun TimeRuler(windowStart: Long, slots: Int, modifier: Modifier) {
     BoxWithConstraints(modifier.height(28.dp)) {
-        val slotWidth = maxWidth / (WINDOW_MS / SLOT_MS).toInt()
-        (0 until (WINDOW_MS / SLOT_MS).toInt()).forEach { i ->
+        val slotWidth = maxWidth / slots
+        (0 until slots).forEach { i ->
             Text(
                 formatClock(windowStart + i * SLOT_MS),
                 style = MaterialTheme.typography.labelLarge,
@@ -602,14 +650,14 @@ private fun GuideRow(
     onPlay: () -> Unit,
     onOptions: () -> Unit,
 ) {
-    val windowEnd = vm.windowStart + WINDOW_MS
-    val dpPerMs = stripWidth.value / WINDOW_MS
+    val windowEnd = vm.windowStart + vm.windowMs
+    val dpPerMs = stripWidth.value / vm.windowMs
 
-    Row(Modifier.height(RowHeight).padding(start = Spacing.ScreenH, end = 24.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.height(RowHeight).padding(start = GuideStart), verticalAlignment = Alignment.CenterVertically) {
         // Channel cell: click tunes in live, right-click for options.
         val channelHover = remember { MutableInteractionSource() }
         val channelHovered by channelHover.collectIsHoveredAsState()
-        val liveAt = now.coerceIn(vm.windowStart, vm.windowStart + WINDOW_MS - 1)
+        val liveAt = now.coerceIn(vm.windowStart, vm.windowStart + vm.windowMs - 1)
         LaunchedEffect(channelHovered) { if (channelHovered) vm.focusAt(row, liveAt) }
         Row(
             Modifier
@@ -744,9 +792,9 @@ private fun ProgramCell(
 }
 
 @Composable
-private fun NowLine(windowStart: Long, now: Long, stripWidth: Dp) {
-    if (now < windowStart || now > windowStart + WINDOW_MS) return
-    val x = Spacing.ScreenH + ChannelColumn + 16.dp + ((now - windowStart) * (stripWidth.value / WINDOW_MS)).dp
+private fun NowLine(windowStart: Long, windowMs: Long, now: Long, stripWidth: Dp) {
+    if (now < windowStart || now > windowStart + windowMs) return
+    val x = GuideStart + ChannelColumn + 16.dp + ((now - windowStart) * (stripWidth.value / windowMs)).dp
     Box(
         Modifier
             .offset(x = x)

@@ -19,7 +19,6 @@ import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 
 internal const val SLOT_MS = 30 * 60_000L
-internal const val WINDOW_MS = 4 * SLOT_MS // two hours on screen
 private const val CACHE_BEFORE_MS = 6 * 60 * 60_000L
 private const val CACHE_AFTER_MS = 24 * 60 * 60_000L
 private const val PAST_LIMIT_MS = 2 * 60 * 60_000L
@@ -32,6 +31,18 @@ internal fun snapToSlot(t: Long) = t - t % SLOT_MS
  * programme: moving around a 2,000-channel guide never asks Compose to search thousands of nodes.
  */
 class GuideViewModel(private val repo: IptvRepository) : ViewModel() {
+    /** Half-hour slots across the timeline: 2 (an hour) when the guide shares the screen with the preview. */
+    var windowSlots by mutableIntStateOf(4)
+        private set
+    val windowMs: Long get() = windowSlots * SLOT_MS
+
+    /** Fits the timeline to [slots] half hours, keeping the focused programme on screen. */
+    fun fitWindow(slots: Int) {
+        if (slots == windowSlots) return
+        windowSlots = slots
+        while (focusedTime >= windowStart + windowMs - SLOT_MS / 2) windowStart += SLOT_MS
+    }
+
     var playlistId by mutableLongStateOf(0L)
         private set
     var filter by mutableStateOf<ChannelFilter>(ChannelFilter.All)
@@ -94,7 +105,7 @@ class GuideViewModel(private val repo: IptvRepository) : ViewModel() {
     /** Loads guide data for channels near the focused row; cheap to call on every move. */
     fun ensurePrograms(rows: IntRange) {
         val list = channels ?: return
-        if (windowStart < cacheFrom || windowStart + WINDOW_MS > cacheTo) {
+        if (windowStart < cacheFrom || windowStart + windowMs > cacheTo) {
             cacheFrom = windowStart - CACHE_BEFORE_MS
             cacheTo = windowStart + CACHE_AFTER_MS
             programs.clear()
@@ -116,7 +127,7 @@ class GuideViewModel(private val repo: IptvRepository) : ViewModel() {
     fun blocks(channel: Channel): List<Program> {
         val real = channel.epgId?.let { programs[it] }
         if (!real.isNullOrEmpty()) return real
-        val start = windowStart - 2 * WINDOW_MS
+        val start = windowStart - 2 * windowMs
         return (0 until 12).map { i ->
             val s = start + i * SLOT_MS
             Program(channel.epgId ?: "", s, s + SLOT_MS, "", null)
@@ -148,7 +159,7 @@ class GuideViewModel(private val repo: IptvRepository) : ViewModel() {
         if (target < earliest) return
         focusedTime = target
         // Keep the focused programme on screen, scrolling the timeline in half-hour steps.
-        while (focusedTime >= windowStart + WINDOW_MS - SLOT_MS / 2) windowStart += SLOT_MS
+        while (focusedTime >= windowStart + windowMs - SLOT_MS / 2) windowStart += SLOT_MS
         while (focusedTime < windowStart) windowStart -= SLOT_MS
     }
 
@@ -164,7 +175,7 @@ class GuideViewModel(private val repo: IptvRepository) : ViewModel() {
         val next = windowStart + if (forward) SLOT_MS else -SLOT_MS
         if (next < earliest) return
         windowStart = next
-        focusedTime = focusedTime.coerceIn(windowStart, windowStart + WINDOW_MS - 1)
+        focusedTime = focusedTime.coerceIn(windowStart, windowStart + windowMs - 1)
     }
 
     fun jumpToNow() {

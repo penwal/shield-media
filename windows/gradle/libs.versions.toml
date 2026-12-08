@@ -1,4 +1,5 @@
 [versions]
+zxing = "3.5.3"
 kotlin = "2.4.21"
 compose = "1.12.2"
 composeIcons = "1.7.3"
@@ -16,6 +17,7 @@ openwatchparty = "1.1.2"
 ktor = "3.6.0"
 
 [libraries]
+zxing-core = { module = "com.google.zxing:core", version.ref = "zxing" }
 compose-icons-extended = { module = "org.jetbrains.compose.material:material-icons-extended", version.ref = "composeIcons" }
 navigation-compose = { module = "org.jetbrains.androidx.navigation:navigation-compose", version.ref = "navigation" }
 lifecycle-viewmodel-compose = { module = "org.jetbrains.androidx.lifecycle:lifecycle-viewmodel-compose", version.ref = "lifecycle" }

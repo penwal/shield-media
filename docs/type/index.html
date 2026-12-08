@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex">
+<title>Plex Reforged · Type on your phone</title>
+<style>
+  :root {
+    --bg: #0a0b0f; --surface: #14161c; --surface-high: #1d2028; --line: #2a2e38;
+    --text: #f2f3f5; --muted: #a3a9b5; --accent: #f0b429; --on-accent: #14110a; --error: #ff6b6b;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--text); }
+  body {
+    font: 16px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    padding: max(20px, env(safe-area-inset-top)) 20px max(28px, env(safe-area-inset-bottom));
+    max-width: 520px; margin: 0 auto;
+  }
+  h1 { font-size: 24px; margin: 8px 0 4px; letter-spacing: -0.01em; }
+  .sub { color: var(--muted); margin: 0 0 22px; }
+  .brand { color: var(--accent); font-weight: 600; font-size: 13px; letter-spacing: 0.08em; text-transform: uppercase; }
+  .tabs { display: flex; gap: 8px; margin-bottom: 18px; }
+  .tabs button {
+    flex: 1; padding: 11px 10px; border-radius: 999px; border: 1px solid var(--line);
+    background: var(--surface); color: var(--muted); font: inherit; font-weight: 600;
+  }
+  .tabs button[aria-pressed="true"] { background: var(--text); color: var(--bg); border-color: var(--text); }
+  label { display: block; font-size: 14px; color: var(--muted); margin: 14px 0 6px; }
+  input {
+    width: 100%; padding: 13px 14px; border-radius: 10px; border: 1px solid var(--line);
+    background: var(--surface); color: var(--text); font: inherit; font-size: 17px;
+  }
+  input:focus { outline: 2px solid var(--accent); outline-offset: 1px; border-color: transparent; }
+  .row { position: relative; }
+  .show {
+    position: absolute; right: 8px; top: 50%; transform: translateY(-50%);
+    background: none; border: 0; color: var(--muted); font: inherit; font-size: 14px; padding: 8px;
+  }
+  .hint { font-size: 13px; color: var(--muted); margin-top: 6px; }
+  .send {
+    width: 100%; margin-top: 26px; padding: 15px; border: 0; border-radius: 12px;
+    background: var(--accent); color: var(--on-accent); font: inherit; font-size: 17px; font-weight: 700;
+  }
+  .send:disabled { opacity: 0.55; }
+  .status { margin-top: 16px; padding: 12px 14px; border-radius: 10px; background: var(--surface-high); display: none; }
+  .status.ok { display: block; }
+  .status.err { display: block; color: var(--error); }
+  .note { color: var(--muted); font-size: 13px; margin-top: 26px; }
+  .hidden { display: none; }
+</style>
+</head>
+<body>
+  <div class="brand">Plex Reforged</div>
+  <h1>Add your Live TV</h1>
+  <p class="sub">Type your provider's details here and send them to your TV.</p>
+
+  <div id="bad" class="status err">This link is incomplete. Scan the QR code on your TV again.</div>
+
+  <form id="form" autocomplete="off">
+    <div class="tabs" role="group" aria-label="Source type">
+      <button type="button" id="tab-xtream" aria-pressed="true">Xtream Codes</button>
+      <button type="button" id="tab-m3u" aria-pressed="false">M3U playlist</button>
+    </div>
+
+    <label for="name">Name</label>
+    <input id="name" placeholder="e.g. My provider" autocapitalize="words">
+
+    <div id="xtream">
+      <label for="server">Server</label>
+      <input id="server" type="url" inputmode="url" placeholder="http://example.com:8080" autocapitalize="off" autocorrect="off" spellcheck="false">
+      <label for="username">Username</label>
+      <input id="username" autocapitalize="off" autocorrect="off" spellcheck="false">
+      <label for="password">Password</label>
+      <div class="row">
+        <input id="password" type="password" autocapitalize="off" autocorrect="off" spellcheck="false" style="padding-right:64px">
+        <button type="button" class="show" id="show">Show</button>
+      </div>
+    </div>
+
+    <div id="m3u" class="hidden">
+      <label for="playlist">Playlist URL</label>
+      <input id="playlist" type="url" inputmode="url" placeholder="http://…/playlist.m3u" autocapitalize="off" autocorrect="off" spellcheck="false">
+    </div>
+
+    <label for="epg">TV guide URL (optional)</label>
+    <input id="epg" type="url" inputmode="url" placeholder="Uses the source's own guide when empty" autocapitalize="off" autocorrect="off" spellcheck="false">
+
+    <button class="send" id="send" type="submit">Send to TV</button>
+    <div id="status" class="status"></div>
+  </form>
+
+  <p class="note">
+    Your details are encrypted on this phone before they're sent, with a key that's only in the QR code.
+    They pass through a free message relay (ntfy.sh) scrambled, and only your TV can read them.
+  </p>
+
+<script>
+(() => {
+  // The topic and key come from the link's #fragment, which the browser never sends to a server.
+  const params = new URLSearchParams(location.hash.slice(1));
+  const topic = params.get("t") || "";
+  const keyText = params.get("k") || "";
+  const $ = (id) => document.getElementById(id);
+
+  if (!/^[A-Za-z0-9_-]{8,64}$/.test(topic) || keyText.length < 40 || !crypto.subtle) {
+    $("bad").style.display = "block";
+    $("form").classList.add("hidden");
+    return;
+  }
+
+  let type = "xtream";
+  function pick(t) {
+    type = t;
+    $("tab-xtream").setAttribute("aria-pressed", t === "xtream");
+    $("tab-m3u").setAttribute("aria-pressed", t === "m3u");
+    $("xtream").classList.toggle("hidden", t !== "xtream");
+    $("m3u").classList.toggle("hidden", t !== "m3u");
+  }
+  $("tab-xtream").onclick = () => pick("xtream");
+  $("tab-m3u").onclick = () => pick("m3u");
+  $("show").onclick = () => {
+    const p = $("password");
+    p.type = p.type === "password" ? "text" : "password";
+    $("show").textContent = p.type === "password" ? "Show" : "Hide";
+  };
+
+  function b64urlToBytes(s) {
+    s = s.replace(/-/g, "+").replace(/_/g, "/");
+    while (s.length % 4) s += "=";
+    return Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+  }
+  function bytesToB64(bytes) {
+    let s = "";
+    for (const b of bytes) s += String.fromCharCode(b);
+    return btoa(s);
+  }
+
+  function status(text, ok) {
+    const el = $("status");
+    el.textContent = text;
+    el.className = "status " + (ok ? "ok" : "err");
+  }
+
+  $("form").onsubmit = async (e) => {
+    e.preventDefault();
+    const url = (type === "xtream" ? $("server") : $("playlist")).value.trim();
+    if (!url) {
+      status(type === "xtream" ? "Type your provider's server address." : "Type your playlist URL.", false);
+      return;
+    }
+    const fields = {
+      kind: "iptv-source",
+      type,
+      name: $("name").value.trim(),
+      url,
+      username: type === "xtream" ? $("username").value.trim() : "",
+      password: type === "xtream" ? $("password").value : "",
+      epg: $("epg").value.trim(),
+    };
+    $("send").disabled = true;
+    try {
+      const key = await crypto.subtle.importKey("raw", b64urlToBytes(keyText), "AES-GCM", false, ["encrypt"]);
+      const iv = crypto.getRandomValues(new Uint8Array(12));
+      const sealed = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, new TextEncoder().encode(JSON.stringify(fields))));
+      const message = new Uint8Array(iv.length + sealed.length);
+      message.set(iv);
+      message.set(sealed, iv.length);
+      const res = await fetch("https://ntfy.sh/" + topic, { method: "POST", body: bytesToB64(message) });
+      if (!res.ok) throw new Error("relay " + res.status);
+      status("Sent! Your TV is connecting now. If it shows a problem, fix it here and send again.", true);
+    } catch (err) {
+      status("Couldn't send. Check this phone's internet connection and try again.", false);
+    } finally {
+      $("send").disabled = false;
+    }
+  };
+})();
+</script>
+</body>
+</html>

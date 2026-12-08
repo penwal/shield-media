@@ -21,6 +21,8 @@ dependencies {
     api(libs.okhttp)
     api(libs.kotlinx.serialization.json)
     api(libs.kotlinx.coroutines.core)
+    // QR codes for typing on a phone (PhoneTyping).
+    implementation(libs.zxing.core)
     api(libs.datastore.preferences.core)
     // Only the XmlPullParser interface, to compile against: Android has it built in, and the
     // Windows app ships kxml2. Each app passes its own parser in (IptvRepository).

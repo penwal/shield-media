@@ -3,6 +3,7 @@ package com.logan.shieldmedia.plex
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withLock
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -209,9 +210,33 @@ class PlexLibrary(private val session: PlexSession) {
         session.setNotInterested(guid, hidden)
     }
 
-    private suspend fun taste(server: ActiveServer, historySections: List<String>, candidateSections: List<String>): Taste? {
-        val cacheKey = "${server.id}|${server.token.hashCode()}"
-        tasteCache[cacheKey]?.let { (at, taste) -> if (System.currentTimeMillis() - at < 30 * 60_000L) return taste }
+    /** One profile's taste is worked out once at a time: opening For You mid-way waits for that run. */
+    private val tasteLock = kotlinx.coroutines.sync.Mutex()
+    /** Work done ahead of time, outside any screen (see [prefetchForYou]). */
+    private val background = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO)
+
+    /**
+     * Works out For You in the background a few seconds after Home has loaded (so it doesn't hold
+     * up Home's pictures), so it's usually ready before it's opened. Does nothing while the last
+     * run is still fresh.
+     */
+    fun prefetchForYou(server: ActiveServer, historySections: List<String>, candidateSections: List<String>) {
+        val fresh = tasteCache["${server.id}|${server.token.hashCode()}"]?.let { (at, _) -> System.currentTimeMillis() - at < 30 * 60_000L } == true
+        if (fresh) return
+        background.launch {
+            kotlinx.coroutines.delay(3_000)
+            runCatching { forYou(server, historySections, candidateSections) }
+        }
+    }
+
+    private suspend fun taste(server: ActiveServer, historySections: List<String>, candidateSections: List<String>): Taste? =
+        tasteLock.withLock {
+            val cacheKey = "${server.id}|${server.token.hashCode()}"
+            tasteCache[cacheKey]?.let { (at, taste) -> if (System.currentTimeMillis() - at < 30 * 60_000L) return@withLock taste }
+            workOutTaste(server, historySections, candidateSections)?.also { tasteCache[cacheKey] = System.currentTimeMillis() to it }
+        }
+
+    private suspend fun workOutTaste(server: ActiveServer, historySections: List<String>, candidateSections: List<String>): Taste? {
         val (history, unwatched) = coroutineScope {
             // The latest watches, and the most watched (an old favourite may not be recent).
             val history = historySections.flatMap { key ->
@@ -231,9 +256,7 @@ class PlexLibrary(private val session: PlexSession) {
         val similarOf = coroutineScope {
             latest.map { seed -> async { seed.ratingKey to similar(server, seed.ratingKey) } }.map { it.await() }.toMap()
         }
-        val taste = Taste.build(watched, replayable, unwatched, similarOf) ?: return null
-        tasteCache[cacheKey] = System.currentTimeMillis() to taste
-        return taste
+        return Taste.build(watched, replayable, unwatched, similarOf)
     }
 
     // ---- coming soon (Plex's online catalogue, not the server) ----

@@ -1,11 +1,15 @@
 package com.logan.shieldmedia.iptv.ui
 
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -18,7 +22,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
@@ -41,6 +51,8 @@ import com.logan.shieldmedia.iptv.IptvRepository
 import com.logan.shieldmedia.iptv.Playlist
 import com.logan.shieldmedia.iptv.PlaylistType
 import com.logan.shieldmedia.iptv.SyncState
+import com.logan.shieldmedia.phone.PhoneTyping
+import com.logan.shieldmedia.phone.QrMatrix
 import kotlinx.coroutines.launch
 import java.text.DateFormat
 import java.util.Date
@@ -133,10 +145,12 @@ fun AddIptvSourceScreen(repo: IptvRepository, onDone: () -> Unit) {
     var epgUrl by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    var fromPhone by remember { mutableStateOf(false) }
     val sync by repo.syncState.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     val first = remember { FocusRequester() }
     val addFocus = remember { FocusRequester() }
+    val phone = remember { PhoneTyping.start() }
     LaunchedEffect(Unit) {
         withFrameNanos { }
         runCatching { first.requestFocus() }
@@ -162,6 +176,21 @@ fun AddIptvSourceScreen(repo: IptvRepository, onDone: () -> Unit) {
         }
     }
 
+    // Details typed on a phone (the QR code) fill the form in and connect straight away.
+    LaunchedEffect(phone) {
+        phone.messages().collect { f ->
+            if (f["kind"] != "iptv-source") return@collect
+            type = if (f["type"] == "m3u") PlaylistType.M3U else PlaylistType.XTREAM
+            name = f["name"].orEmpty()
+            url = f["url"].orEmpty()
+            username = f["username"].orEmpty()
+            password = f["password"].orEmpty()
+            epgUrl = f["epg"].orEmpty()
+            fromPhone = true
+            if (!busy && url.isNotBlank()) save()
+        }
+    }
+
     LazyColumn(
         Modifier.fillMaxSize(),
         contentPadding = PaddingValues(bottom = 64.dp),
@@ -178,45 +207,85 @@ fun AddIptvSourceScreen(repo: IptvRepository, onDone: () -> Unit) {
             }
         }
         item {
-            Column(
-                Modifier.padding(horizontal = Spacing.ScreenH, vertical = 12.dp).width(620.dp),
-                verticalArrangement = Arrangement.spacedBy(18.dp),
-            ) {
-                ShieldTextField("Name", name, { name = it }, placeholder = "e.g. My provider")
-                if (type == PlaylistType.XTREAM) {
-                    ShieldTextField("Server", url, { url = it }, placeholder = "http://example.com:8080", keyboardType = KeyboardType.Uri)
-                    ShieldTextField("Username", username, { username = it })
-                    ShieldTextField("Password", password, { password = it }, password = true)
-                } else {
-                    ShieldTextField("Playlist URL", url, { url = it }, placeholder = "http://…/playlist.m3u", keyboardType = KeyboardType.Uri)
-                }
-                ShieldTextField(
-                    "TV guide URL (optional)",
-                    epgUrl,
-                    { epgUrl = it },
-                    placeholder = "Uses the source's own guide when left empty",
-                    keyboardType = KeyboardType.Uri,
-                )
-                val status = error ?: (sync as? SyncState.Running)?.step?.takeIf { busy }
-                if (status != null) {
-                    Text(
-                        status,
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = if (error != null) ShieldColors.Accent else ShieldColors.OnSurfaceMuted,
-                    )
-                }
-                // Moving down out of the form lands on the main action, never on Cancel.
-                Row(
-                    Modifier.focusProperties { onEnter = { addFocus.requestFocus() } }.focusGroup(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+            Row(Modifier.padding(horizontal = Spacing.ScreenH, vertical = 12.dp)) {
+                Column(
+                    Modifier.width(520.dp),
+                    verticalArrangement = Arrangement.spacedBy(18.dp),
                 ) {
-                    PrimaryButton(
-                        text = if (busy) "Connecting…" else "Add source",
-                        onClick = { if (!busy && url.isNotBlank()) save() },
-                        modifier = Modifier.focusRequester(addFocus),
+                    ShieldTextField("Name", name, { name = it }, placeholder = "e.g. My provider")
+                    if (type == PlaylistType.XTREAM) {
+                        ShieldTextField("Server", url, { url = it }, placeholder = "http://example.com:8080", keyboardType = KeyboardType.Uri)
+                        ShieldTextField("Username", username, { username = it })
+                        ShieldTextField("Password", password, { password = it }, password = true)
+                    } else {
+                        ShieldTextField("Playlist URL", url, { url = it }, placeholder = "http://…/playlist.m3u", keyboardType = KeyboardType.Uri)
+                    }
+                    ShieldTextField(
+                        "TV guide URL (optional)",
+                        epgUrl,
+                        { epgUrl = it },
+                        placeholder = "Uses the source's own guide when left empty",
+                        keyboardType = KeyboardType.Uri,
                     )
-                    SecondaryButton("Cancel", onClick = onDone)
+                    val status = error ?: (sync as? SyncState.Running)?.step?.takeIf { busy }
+                    if (status != null) {
+                        Text(
+                            status,
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = if (error != null) ShieldColors.Accent else ShieldColors.OnSurfaceMuted,
+                        )
+                    }
+                    // Moving down out of the form lands on the main action, never on Cancel.
+                    Row(
+                        Modifier.focusProperties { onEnter = { addFocus.requestFocus() } }.focusGroup(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        PrimaryButton(
+                            text = if (busy) "Connecting…" else "Add source",
+                            onClick = { if (!busy && url.isNotBlank()) save() },
+                            modifier = Modifier.focusRequester(addFocus),
+                        )
+                        SecondaryButton("Cancel", onClick = onDone)
+                    }
                 }
+                Spacer(Modifier.width(40.dp))
+                PhonePanel(phone, received = fromPhone)
+            }
+        }
+    }
+}
+
+/** The QR code for typing the details on a phone instead. */
+@Composable
+private fun PhonePanel(phone: PhoneTyping, received: Boolean) {
+    Column(
+        Modifier
+            .width(240.dp)
+            .background(ShieldColors.Surface, RoundedCornerShape(16.dp))
+            .padding(20.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text("Easier on your phone", style = MaterialTheme.typography.titleMedium, color = ShieldColors.OnSurface)
+        QrCode(phone.qr, Modifier.size(184.dp))
+        Text(
+            if (received) "Got your details from your phone." else "Scan with your phone's camera, fill in the form there and tap Send. Works on Wi-Fi or mobile data.",
+            style = MaterialTheme.typography.bodySmall,
+            color = if (received) ShieldColors.Accent else ShieldColors.OnSurfaceMuted,
+            textAlign = TextAlign.Center,
+        )
+    }
+}
+
+/** Black on white with a margin, as phone cameras expect. */
+@Composable
+internal fun QrCode(qr: QrMatrix, modifier: Modifier = Modifier) {
+    Canvas(modifier.background(Color.White, RoundedCornerShape(10.dp)).padding(14.dp)) {
+        val cell = size.minDimension / qr.size
+        for (y in 0 until qr.size) {
+            for (x in 0 until qr.size) {
+                // A hair bigger than the cell, so no seams show between modules.
+                if (qr[x, y]) drawRect(Color.Black, Offset(x * cell, y * cell), Size(cell + 0.5f, cell + 0.5f))
             }
         }
     }

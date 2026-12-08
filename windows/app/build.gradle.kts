@@ -54,7 +54,7 @@ compose.desktop {
         nativeDistributions {
             targetFormats(TargetFormat.Msi, TargetFormat.Exe)
             packageName = "Plex Reforged"
-            packageVersion = "1.5.13"
+            packageVersion = "1.5.14"
             description = "Plex and live TV for Windows"
             vendor = "Logan"
             // libmpv (the video engine) ships next to the app; see native/README.

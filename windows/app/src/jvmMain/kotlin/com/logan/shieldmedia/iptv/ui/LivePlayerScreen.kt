@@ -398,18 +398,8 @@ fun LivePlayerScreen(
     }
 
     // Full screen, or in the guide's window (off to the side while a panel covers that: the
-    // picture is a native window, and nothing can be drawn over it).
-    val slot = LiveSession.slot.takeIf { !LiveSession.slotHidden }
-    val placement = when {
-        !minimized -> Modifier.fillMaxSize()
-        slot != null -> with(density) {
-            val origin = LiveSession.layerOrigin
-            Modifier
-                .offset { androidx.compose.ui.unit.IntOffset((slot.left - origin.x).toInt(), (slot.top - origin.y).toInt()) }
-                .size(slot.width.toDp(), slot.height.toDp())
-        }
-        else -> Modifier.offset { androidx.compose.ui.unit.IntOffset(-10_000, -10_000) }.size(160.dp, 90.dp)
-    }
+    // picture is a native window, and nothing can be drawn over it), zooming between the two.
+    val placement = livePlacement(minimized)
     Box(placement.background(Color.Black)) {
         VideoSurface(player, Modifier.fillMaxSize())
     }

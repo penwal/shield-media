@@ -92,8 +92,10 @@ class PlexHomeViewModel(
         val upcoming = viewModelScope.async {
             runCatching { kotlinx.coroutines.withTimeoutOrNull(8_000) { env.library.comingSoon(env.server) } }.getOrNull().orEmpty()
         }
+        var movieLibraries = emptyList<com.logan.shieldmedia.plex.LibrarySection>()
         val result = runCatching {
             val sections = env.library.sections(env.server)
+            movieLibraries = sections.filter { it.type == "movie" }
             suspend fun hubsOf(type: String) = sections
                 .filter { it.type == type && !(type == "movie" && isPremiumLibrary(it.title)) }
                 .flatMap { s -> runCatching { env.library.sectionHubs(env.server, s.key) }.getOrDefault(emptyList()) }
@@ -156,6 +158,14 @@ class PlexHomeViewModel(
                 }
             }.getOrNull() ?: hubs
         }.onSuccess { hubs ->
+            // For You is worked out in the background now, so it's ready when it's opened.
+            if (movieLibraries.isNotEmpty()) {
+                env.library.prefetchForYou(
+                    env.server,
+                    historySections = movieLibraries.map { it.key },
+                    candidateSections = movieLibraries.filterNot { isPremiumLibrary(it.title) }.map { it.key },
+                )
+            }
             lastHubs[cacheKey] = hubs
             _hubs.value = Loadable.Ready(hubs)
             // Show something in the hero and backdrop before the user has moved at all.

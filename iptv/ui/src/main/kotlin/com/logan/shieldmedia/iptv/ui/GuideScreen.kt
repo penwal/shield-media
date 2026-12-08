@@ -82,7 +82,9 @@ import kotlinx.coroutines.delay
 import java.util.Date
 
 private val RowHeight = 60.dp
-private val ChannelColumn = 210.dp
+private val ChannelColumn = 184.dp
+private val GuideStart = 28.dp
+private val PanelWidth = 360.dp
 
 /** Plays [channel] with the guide's current filter as the zapping list. */
 typealias LivePlayHandler = (channel: Channel, filter: ChannelFilter) -> Unit
@@ -142,7 +144,7 @@ private fun Guide(vm: GuideViewModel, channels: List<Channel>, onPlay: LivePlayH
     val listState = rememberLazyListState()
 
     LaunchedEffect(Unit) {
-        if (vm.windowStart + WINDOW_MS < System.currentTimeMillis()) vm.jumpToNow()
+        if (vm.windowStart + vm.windowMs < System.currentTimeMillis()) vm.jumpToNow()
         withFrameNanos { }
         runCatching { gridFocus.requestFocus() }
     }
@@ -206,95 +208,93 @@ private fun Guide(vm: GuideViewModel, channels: List<Channel>, onPlay: LivePlayH
             }
         },
     ) {
-        Column(Modifier.fillMaxSize()) {
-            GuideHeader(vm, now, gridFocused)
-            Row(
-                Modifier.fillMaxWidth().padding(start = Spacing.ScreenH, end = 24.dp, top = 4.dp, bottom = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                ShieldChip(
-                    selected = false,
-                    onClick = { groupPanel = true },
-                    modifier = Modifier.width(ChannelColumn - 16.dp).focusRequester(chipFocus),
+        Row(Modifier.fillMaxSize()) {
+            Column(Modifier.weight(1f).fillMaxHeight()) {
+                Row(
+                    Modifier.fillMaxWidth().padding(start = GuideStart, top = 20.dp, bottom = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(vm.filter.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-                Spacer(Modifier.width(16.dp))
-                TimeRuler(vm.windowStart, Modifier.weight(1f))
-                Spacer(Modifier.width(12.dp))
-                ShieldChip(selected = false, onClick = { searchOpen = true }) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        ShieldIcon(ShieldIcons.Search, contentDescription = null, size = 16.dp)
-                        Text("Search")
+                    ShieldChip(
+                        selected = false,
+                        onClick = { groupPanel = true },
+                        modifier = Modifier.width(ChannelColumn).focusRequester(chipFocus),
+                    ) {
+                        Text(vm.filter.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
+                    Spacer(Modifier.width(16.dp))
+                    TimeRuler(vm.windowStart, vm.windowSlots, Modifier.weight(1f))
                 }
-            }
-            BoxWithConstraints(
-                Modifier
-                    .fillMaxSize()
-                    .onFocusChanged { gridFocused = it.isFocused }
-                    .focusRequester(gridFocus)
-                    .onPreviewKeyEvent { event ->
-                        val native = event.nativeKeyEvent
-                        val isCenter = event.key == Key.DirectionCenter || event.key == Key.Enter
-                        if (isCenter) {
-                            // Short press plays; holding opens options for the programme and channel.
-                            if (event.type == KeyEventType.KeyDown && native.repeatCount == 1) {
-                                programMenu = true
-                                longPressHandled = true
-                            }
-                            if (event.type == KeyEventType.KeyUp) {
-                                if (!longPressHandled) {
-                                    // A past programme on a catch-up channel plays from its start;
-                                    // anything else tunes the channel live.
-                                    val archive = vm.focusedCatchupUrl()
-                                    val ch = vm.focusedChannel()
-                                    val program = vm.focusedProgram()
-                                    if (archive != null && ch != null && program != null) {
-                                        watchArchive(archive, "${ch.name}  ·  ${program.title}")
-                                    } else {
-                                        ch?.let { watchLive(it) }
-                                    }
+                BoxWithConstraints(
+                    Modifier
+                        .fillMaxSize()
+                        .onFocusChanged { gridFocused = it.isFocused }
+                        .focusRequester(gridFocus)
+                        .onPreviewKeyEvent { event ->
+                            val native = event.nativeKeyEvent
+                            val isCenter = event.key == Key.DirectionCenter || event.key == Key.Enter
+                            if (isCenter) {
+                                // Short press plays; holding opens options for the programme and channel.
+                                if (event.type == KeyEventType.KeyDown && native.repeatCount == 1) {
+                                    programMenu = true
+                                    longPressHandled = true
                                 }
-                                longPressHandled = false
+                                if (event.type == KeyEventType.KeyUp) {
+                                    if (!longPressHandled) {
+                                        // A past programme on a catch-up channel plays from its start;
+                                        // anything else tunes the channel live.
+                                        val archive = vm.focusedCatchupUrl()
+                                        val ch = vm.focusedChannel()
+                                        val program = vm.focusedProgram()
+                                        if (archive != null && ch != null && program != null) {
+                                            watchArchive(archive, "${ch.name}  ·  ${program.title}")
+                                        } else {
+                                            ch?.let { watchLive(it) }
+                                        }
+                                    }
+                                    longPressHandled = false
+                                }
+                                return@onPreviewKeyEvent true
                             }
-                            return@onPreviewKeyEvent true
+                            if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                            when (event.key) {
+                                Key.DirectionDown -> { vm.moveRow(1); true }
+                                Key.DirectionUp -> {
+                                    if (vm.focusedRow == 0) runCatching { chipFocus.requestFocus() } else vm.moveRow(-1)
+                                    true
+                                }
+                                Key.DirectionRight -> { vm.moveTime(forward = true); true }
+                                Key.DirectionLeft -> {
+                                    // At the start of the timeline, Left falls through to the menu.
+                                    val before = vm.focusedTime
+                                    vm.moveTime(forward = false)
+                                    before != vm.focusedTime
+                                }
+                                Key.ChannelUp, Key.PageUp -> { vm.moveRow(-6); true }
+                                Key.ChannelDown, Key.PageDown -> { vm.moveRow(6); true }
+                                else -> false
+                            }
                         }
-                        if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                        when (event.key) {
-                            Key.DirectionDown -> { vm.moveRow(1); true }
-                            Key.DirectionUp -> {
-                                if (vm.focusedRow == 0) runCatching { chipFocus.requestFocus() } else vm.moveRow(-1)
-                                true
-                            }
-                            Key.DirectionRight -> { vm.moveTime(forward = true); true }
-                            Key.DirectionLeft -> {
-                                // At the start of the timeline, Left falls through to the menu.
-                                val before = vm.focusedTime
-                                vm.moveTime(forward = false)
-                                before != vm.focusedTime
-                            }
-                            Key.ChannelUp, Key.PageUp -> { vm.moveRow(-6); true }
-                            Key.ChannelDown, Key.PageDown -> { vm.moveRow(6); true }
-                            else -> false
+                        .focusable(),
+                ) {
+                    val stripWidth = maxWidth - ChannelColumn - GuideStart - 16.dp
+                    // Beside the preview the strip is narrow: show an hour instead of two.
+                    val slots = if (stripWidth < 420.dp) 2 else 4
+                    LaunchedEffect(slots) { vm.fitWindow(slots) }
+                    LazyColumn(state = listState, modifier = Modifier.fillMaxSize(), userScrollEnabled = false) {
+                        itemsIndexed(channels, key = { _, ch -> ch.id }) { index, channel ->
+                            GuideRow(
+                                vm = vm,
+                                channel = channel,
+                                rowFocused = gridFocused && index == vm.focusedRow,
+                                stripWidth = stripWidth,
+                                now = now,
+                            )
                         }
                     }
-                    .focusable(),
-            ) {
-                val stripWidth = maxWidth - ChannelColumn - Spacing.ScreenH - 24.dp
-                LazyColumn(state = listState, modifier = Modifier.fillMaxSize(), userScrollEnabled = false) {
-                    itemsIndexed(channels, key = { _, ch -> ch.id }) { index, channel ->
-                        GuideRow(
-                            vm = vm,
-                            channel = channel,
-                            rowFocused = gridFocused && index == vm.focusedRow,
-                            stripWidth = stripWidth,
-                            now = now,
-                        )
-                    }
+                    NowLine(vm.windowStart, vm.windowMs, now, stripWidth)
                 }
-                NowLine(vm.windowStart, now, stripWidth)
             }
+            GuidePanel(vm, now, gridFocused, onSearch = { searchOpen = true })
         }
 
         AnimatedVisibility(
@@ -447,9 +447,12 @@ private fun Guide(vm: GuideViewModel, channels: List<Channel>, onPlay: LivePlayH
     }
 }
 
-/** The focused programme in detail, like the top of TiviMate's guide. */
+/**
+ * The right-hand column: the clock, the live preview (the player draws itself over that spot,
+ * see LiveSession) or the focused channel's logo, then the focused programme in detail.
+ */
 @Composable
-private fun GuideHeader(vm: GuideViewModel, now: Long, gridFocused: Boolean) {
+private fun GuidePanel(vm: GuideViewModel, now: Long, gridFocused: Boolean, onSearch: () -> Unit) {
     val channel = vm.focusedChannel()
     val program = vm.focusedProgram()?.takeIf { it.title.isNotEmpty() }
     val context = LocalContext.current
@@ -457,103 +460,128 @@ private fun GuideHeader(vm: GuideViewModel, now: Long, gridFocused: Boolean) {
     val live = LiveSession.request != null
     val playing = LiveSession.playing
 
-    Row(
+    Column(
         Modifier
-            .fillMaxWidth()
-            .height(if (live) 176.dp else 150.dp)
-            .padding(start = Spacing.ScreenH, end = 32.dp, top = if (live) 16.dp else 28.dp),
+            .width(PanelWidth + 20.dp + 28.dp)
+            .fillMaxHeight()
+            .padding(start = 20.dp, end = 28.dp, top = 20.dp),
     ) {
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(
-                program?.title ?: channel?.name.orEmpty(),
-                style = MaterialTheme.typography.headlineSmall,
-                color = ShieldColors.OnSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            if (program != null) {
-                val live = program.isAiring(now)
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    if (!live && channel != null && vm.hasCatchup(channel, program, now)) {
-                        Text(
-                            "CATCH-UP",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = ShieldColors.Background,
-                            modifier = Modifier.background(ShieldColors.OnSurface, RoundedCornerShape(4.dp)).padding(horizontal = 6.dp, vertical = 1.dp),
-                        )
-                    }
-                    if (live) {
-                        Text(
-                            "LIVE",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = ShieldColors.OnAccent,
-                            modifier = Modifier.background(ShieldColors.Accent, RoundedCornerShape(4.dp)).padding(horizontal = 6.dp, vertical = 1.dp),
-                        )
-                    }
-                    Text(
-                        listOfNotNull(
-                            "${timeFormat.format(Date(program.start))} – ${timeFormat.format(Date(program.stop))}",
-                            "${(program.stop - program.start) / 60_000} min",
-                            channel?.name,
-                        ).joinToString("  ·  "),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = ShieldColors.OnSurfaceMuted,
-                    )
+        Row(Modifier.fillMaxWidth().height(40.dp), verticalAlignment = Alignment.CenterVertically) {
+            ShieldChip(selected = false, onClick = onSearch) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    ShieldIcon(ShieldIcons.Search, contentDescription = null, size = 16.dp)
+                    Text("Search")
                 }
-                program.description?.let {
-                    Text(
-                        it,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = ShieldColors.OnSurfaceMuted,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            } else if (channel != null) {
-                Text("No guide information", style = MaterialTheme.typography.bodyMedium, color = ShieldColors.OnSurfaceFaint)
+            }
+            Spacer(Modifier.weight(1f))
+            Text(timeFormat.format(Date(now)), style = MaterialTheme.typography.titleLarge, color = ShieldColors.OnSurface)
+        }
+        Spacer(Modifier.height(10.dp))
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .aspectRatio(16f / 9f)
+                .background(if (live) Color.Black else ShieldColors.Surface, RoundedCornerShape(8.dp))
+                .onGloballyPositioned { LiveSession.slot = it.boundsInRoot() },
+            contentAlignment = Alignment.Center,
+        ) {
+            if (!live && channel != null) {
+                AsyncImage(
+                    model = channel.logo,
+                    contentDescription = null,
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.size(width = 150.dp, height = 84.dp),
+                )
             }
         }
         Text(
-            timeFormat.format(Date(now)),
+            when {
+                playing != null && gridFocused && channel?.id == playing.id -> "OK for full screen"
+                playing != null -> "Now playing  ${playing.number}  ${playing.name}"
+                channel != null -> "OK to watch ${channel.name}"
+                else -> ""
+            },
+            style = MaterialTheme.typography.labelMedium,
+            color = ShieldColors.OnSurfaceMuted,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(top = 6.dp),
+        )
+        Spacer(Modifier.height(14.dp))
+        Text(
+            program?.title ?: channel?.name.orEmpty(),
             style = MaterialTheme.typography.titleLarge,
             color = ShieldColors.OnSurface,
-            modifier = Modifier.padding(start = 24.dp),
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
         )
-        if (live) {
-            Spacer(Modifier.width(20.dp))
-            // The live player draws itself over this spot (LiveSession).
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Box(
-                    Modifier
-                        .height(128.dp)
-                        .aspectRatio(16f / 9f)
-                        .background(Color.Black, RoundedCornerShape(6.dp))
-                        .onGloballyPositioned { LiveSession.slot = it.boundsInRoot() },
-                )
+        if (program != null) {
+            val airing = program.isAiring(now)
+            Row(
+                Modifier.padding(top = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (!airing && channel != null && vm.hasCatchup(channel, program, now)) {
+                    Text(
+                        "CATCH-UP",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = ShieldColors.Background,
+                        modifier = Modifier.background(ShieldColors.OnSurface, RoundedCornerShape(4.dp)).padding(horizontal = 6.dp, vertical = 1.dp),
+                    )
+                }
+                if (airing) {
+                    Text(
+                        "LIVE",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = ShieldColors.OnAccent,
+                        modifier = Modifier.background(ShieldColors.Accent, RoundedCornerShape(4.dp)).padding(horizontal = 6.dp, vertical = 1.dp),
+                    )
+                }
                 Text(
-                    when {
-                        playing == null -> ""
-                        gridFocused && channel?.id == playing.id -> "OK for full screen"
-                        else -> "${playing.number}  ${playing.name}"
-                    },
-                    style = MaterialTheme.typography.labelMedium,
+                    "${timeFormat.format(Date(program.start))} – ${timeFormat.format(Date(program.stop))}  ·  ${(program.stop - program.start) / 60_000} min",
+                    style = MaterialTheme.typography.labelLarge,
                     color = ShieldColors.OnSurfaceMuted,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.width(228.dp),
                 )
             }
+            channel?.let {
+                Text(
+                    it.name,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = ShieldColors.OnSurfaceFaint,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(top = 4.dp),
+                )
+            }
+            program.description?.let {
+                Text(
+                    it,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = ShieldColors.OnSurfaceMuted,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(top = 10.dp).weight(1f, fill = false),
+                )
+            }
+        } else if (channel != null) {
+            Text(
+                "No guide information",
+                style = MaterialTheme.typography.bodyMedium,
+                color = ShieldColors.OnSurfaceFaint,
+                modifier = Modifier.padding(top = 6.dp),
+            )
         }
     }
 }
 
 @Composable
-private fun TimeRuler(windowStart: Long, modifier: Modifier) {
+private fun TimeRuler(windowStart: Long, slots: Int, modifier: Modifier) {
     val context = LocalContext.current
     val timeFormat = remember { DateFormat.getTimeFormat(context) }
     BoxWithConstraints(modifier.height(28.dp)) {
-        val slotWidth = maxWidth / (WINDOW_MS / SLOT_MS).toInt()
-        (0 until (WINDOW_MS / SLOT_MS).toInt()).forEach { i ->
+        val slotWidth = maxWidth / slots
+        (0 until slots).forEach { i ->
             Text(
                 timeFormat.format(Date(windowStart + i * SLOT_MS)),
                 style = MaterialTheme.typography.labelLarge,
@@ -566,10 +594,10 @@ private fun TimeRuler(windowStart: Long, modifier: Modifier) {
 
 @Composable
 private fun GuideRow(vm: GuideViewModel, channel: Channel, rowFocused: Boolean, stripWidth: Dp, now: Long) {
-    val windowEnd = vm.windowStart + WINDOW_MS
-    val dpPerMs = stripWidth.value / WINDOW_MS
+    val windowEnd = vm.windowStart + vm.windowMs
+    val dpPerMs = stripWidth.value / vm.windowMs
 
-    Row(Modifier.height(RowHeight).padding(start = Spacing.ScreenH, end = 24.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.height(RowHeight).padding(start = GuideStart), verticalAlignment = Alignment.CenterVertically) {
         // Channel cell
         Row(
             Modifier
@@ -577,17 +605,17 @@ private fun GuideRow(vm: GuideViewModel, channel: Channel, rowFocused: Boolean, 
                 .fillMaxHeight()
                 .padding(vertical = 3.dp)
                 .background(if (rowFocused) ShieldColors.SurfaceBright else ShieldColors.Surface, RoundedCornerShape(8.dp))
-                .padding(horizontal = 10.dp),
+                .padding(horizontal = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Text(
                 channel.number.toString(),
-                style = MaterialTheme.typography.labelLarge,
+                style = MaterialTheme.typography.labelMedium,
                 color = ShieldColors.OnSurfaceFaint,
-                modifier = Modifier.width(30.dp),
+                modifier = Modifier.width(26.dp),
             )
-            Box(Modifier.size(width = 52.dp, height = 34.dp), contentAlignment = Alignment.Center) {
+            Box(Modifier.size(width = 46.dp, height = 32.dp), contentAlignment = Alignment.Center) {
                 AsyncImage(
                     model = channel.logo,
                     contentDescription = null,
@@ -668,9 +696,9 @@ private fun ProgramCell(program: Program, focused: Boolean, live: Boolean, catch
 }
 
 @Composable
-private fun NowLine(windowStart: Long, now: Long, stripWidth: Dp) {
-    if (now < windowStart || now > windowStart + WINDOW_MS) return
-    val x = Spacing.ScreenH + ChannelColumn + 16.dp + ((now - windowStart) * (stripWidth.value / WINDOW_MS)).dp
+private fun NowLine(windowStart: Long, windowMs: Long, now: Long, stripWidth: Dp) {
+    if (now < windowStart || now > windowStart + windowMs) return
+    val x = GuideStart + ChannelColumn + 16.dp + ((now - windowStart) * (stripWidth.value / windowMs)).dp
     Box(
         Modifier
             .offset(x = x)

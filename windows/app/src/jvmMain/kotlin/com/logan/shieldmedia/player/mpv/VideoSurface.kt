@@ -134,12 +134,14 @@ fun VideoOverlay(
         // Keys go to whichever window has focus, so the controls take it back whenever the main
         // window gets it (a click on its title bar, Alt+Tab). Never while a mouse button is down:
         // activating another window mid-drag cancels Windows' move/resize (and Snap), leaving
-        // the window's content laid out at a size the window no longer has.
+        // the window's content laid out at a size the window no longer has. Nor while the Windows
+        // key is down: Win+arrow snaps whichever window has focus, and this one can't be snapped,
+        // so the Windows key hands focus to the main window until it's let go (below).
         DisposableEffect(window) {
             val overlay = window
             overlay.toFront()
             val handBack = javax.swing.Timer(50) { e ->
-                if (!mouseButtonDown()) {
+                if (!mouseButtonDown() && !windowsKeyDown()) {
                     (e.source as javax.swing.Timer).stop()
                     if (main.isFocused) overlay.toFront()
                 }
@@ -177,6 +179,15 @@ fun VideoOverlay(
                     fit()
                 }
             }
+            val winKey = java.awt.KeyEventDispatcher { e ->
+                val from = e.component as? Window ?: e.component?.let { javax.swing.SwingUtilities.getWindowAncestor(it) }
+                if (e.id == java.awt.event.KeyEvent.KEY_PRESSED && e.keyCode == java.awt.event.KeyEvent.VK_WINDOWS && from == overlay) {
+                    main.toFront()
+                    main.requestFocus()
+                }
+                false
+            }
+            java.awt.KeyboardFocusManager.getCurrentKeyboardFocusManager().addKeyEventDispatcher(winKey)
             main.addWindowFocusListener(focus)
             main.addComponentListener(follow)
             main.contentPane.addComponentListener(follow)
@@ -184,6 +195,7 @@ fun VideoOverlay(
             onDispose {
                 handBack.stop()
                 settle.stop()
+                java.awt.KeyboardFocusManager.getCurrentKeyboardFocusManager().removeKeyEventDispatcher(winKey)
                 main.removeWindowFocusListener(focus)
                 main.removeComponentListener(follow)
                 main.contentPane.removeComponentListener(follow)
@@ -207,10 +219,16 @@ private fun JFrame.contentBoundsOnScreen(): Rectangle =
 
 internal fun Window.isMinimized() = this is JFrame && state == JFrame.ICONIFIED
 
-private fun mouseButtonDown(): Boolean {
+// VK_LBUTTON, VK_RBUTTON, VK_MBUTTON.
+private fun mouseButtonDown(): Boolean = anyKeyDown(0x01, 0x02, 0x04)
+
+// VK_LWIN, VK_RWIN.
+private fun windowsKeyDown(): Boolean = anyKeyDown(0x5B, 0x5C)
+
+private fun anyKeyDown(vararg keys: Int): Boolean {
     val user32 = com.sun.jna.platform.win32.User32.INSTANCE
-    // VK_LBUTTON, VK_RBUTTON, VK_MBUTTON; the high bit means "held down now".
-    return intArrayOf(0x01, 0x02, 0x04).any { user32.GetAsyncKeyState(it).toInt() and 0x8000 != 0 }
+    // The high bit means "held down now".
+    return keys.any { user32.GetAsyncKeyState(it).toInt() and 0x8000 != 0 }
 }
 
 /** Draws a [MpvOutput.Frames] player's picture, cropped to fill like [ContentScale.Crop]. */
