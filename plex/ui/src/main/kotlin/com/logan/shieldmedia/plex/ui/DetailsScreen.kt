@@ -424,12 +424,17 @@ private fun ComingSoonBanner(item: PlexItem) {
             fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
             color = ShieldColors.Accent,
         )
-        val line = when {
-            label == null -> "Not on your server yet"
-            label.startsWith("Out ") -> "Released ${label.removePrefix("Out ")}  ·  not on your server yet"
-            else -> "Releases $label"
+        val released = label?.startsWith("Out ") == true
+        // With a TMDB key (Settings), also when it comes home: digital, then Blu-ray.
+        val line = listOfNotNull(
+            label?.let { if (released) "In theaters since ${it.removePrefix("Out ")}" else "In theaters $it" },
+            item.digitalLabel(announced = true),
+            item.physicalRelease?.let { if (isFuture(it)) "Blu-ray ${releaseDay(it)}" else "On Blu-ray now" },
+        ).joinToString("  ·  ")
+        Text(line.ifEmpty { "Not on your server yet" }, style = MaterialTheme.typography.titleMedium, color = ShieldColors.OnSurfaceMuted)
+        if (released && line.isNotEmpty()) {
+            Text("Not on your server yet", style = MaterialTheme.typography.bodyMedium, color = ShieldColors.OnSurfaceFaint)
         }
-        Text(line, style = MaterialTheme.typography.titleMedium, color = ShieldColors.OnSurfaceMuted)
     }
 }
 

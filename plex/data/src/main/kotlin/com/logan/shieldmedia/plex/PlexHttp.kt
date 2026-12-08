@@ -106,6 +106,12 @@ internal class PlexHttp(private val client: OkHttpClient) {
             }
         }
 
+    /** A plain GET to another service (TMDB), with only [headers], none of Plex's. Null on an HTTP error. */
+    suspend fun getOther(url: HttpUrl, headers: Map<String, String> = emptyMap()): String? = withContext(Dispatchers.IO) {
+        val request = Request.Builder().url(url).apply { headers.forEach { (k, v) -> header(k, v) } }.build()
+        client.newCall(request).execute().use { r -> if (r.isSuccessful) r.body.string() else null }
+    }
+
     /** Returns true if the server answers at all; used to pick a working connection. */
     suspend fun ping(url: HttpUrl, info: PlexClientInfo, token: String?, client: OkHttpClient): Boolean =
         runCatching { execute(url, "GET", info, token, client) }.isSuccess

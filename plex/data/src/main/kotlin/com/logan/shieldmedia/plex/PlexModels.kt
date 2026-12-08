@@ -167,6 +167,12 @@ data class PlexItem(
     @SerialName("Rating") val ratings: List<PlexRating> = emptyList(),
     /** Catalogue ids (imdb://tt..., tmdb://..., tvdb://...), on single-item requests. */
     @SerialName("Guid") val externalIds: List<PlexGuid> = emptyList(),
+    /** New & Coming Soon, with a TMDB key: the US digital (rent, buy or stream) date, null until announced. */
+    @kotlinx.serialization.Transient val digitalRelease: String? = null,
+    /** New & Coming Soon, with a TMDB key: the US Blu-ray/DVD date, null until announced. */
+    @kotlinx.serialization.Transient val physicalRelease: String? = null,
+    /** TMDB was asked for the dates above, so a null one means "not announced yet". */
+    @kotlinx.serialization.Transient val releaseDatesKnown: Boolean = false,
 ) {
     val isWatched: Boolean
         get() = if (leafCount != null) (viewedLeafCount ?: 0) >= leafCount else (viewCount ?: 0) > 0

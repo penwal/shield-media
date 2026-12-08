@@ -76,6 +76,14 @@ class PlexSession(context: Context, okHttp: OkHttpClient) {
         val ServerUri = stringPreferencesKey("server_uri")
         val ServerToken = stringPreferencesKey("server_token")
         val ServerOwned = booleanPreferencesKey("server_owned")
+        /** The user's own TMDB key (Settings), for New & Coming Soon's streaming and Blu-ray dates. Kept on sign-out. */
+        val TmdbKey = stringPreferencesKey("tmdb_key")
+    }
+
+    suspend fun tmdbKey(): String? = store.data.first()[Keys.TmdbKey]?.trim()?.takeIf { it.isNotEmpty() }
+
+    suspend fun setTmdbKey(key: String) {
+        store.edit { if (key.isBlank()) it.remove(Keys.TmdbKey) else it[Keys.TmdbKey] = key.trim() }
     }
 
     suspend fun start() {

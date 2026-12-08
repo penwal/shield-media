@@ -6,6 +6,9 @@ import kotlinx.coroutines.launch
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 
@@ -260,7 +263,8 @@ class PlexLibrary(private val session: PlexSession) {
         }
         val now = java.time.LocalDate.now().toEpochDay()
         fun PlexItem.day() = originallyAvailableAt?.let { runCatching { java.time.LocalDate.parse(it).toEpochDay() }.getOrNull() } ?: now
-        return missing.sortedBy { kotlin.math.abs(it.day() - now) }.take(COMING_SOON_MAX).sortedBy { it.day() }
+        val picked = missing.sortedBy { kotlin.math.abs(it.day() - now) }.take(COMING_SOON_MAX)
+        return withReleaseDates(picked).sortedBy { it.day() }
     }
 
     /** Whether any library on [server] has the film with this Plex [guid] (checked again after half an hour). */
@@ -355,7 +359,7 @@ class PlexLibrary(private val session: PlexSession) {
      * Home already holds, else fetched from Plex's online catalogue. Null if Plex doesn't know it.
      */
     suspend fun upcomingItem(ratingKey: String): PlexItem? {
-        comingSoonCache?.second?.firstOrNull { it.ratingKey == ratingKey }?.let { return it }
+        comingSoonCache?.second?.firstOrNull { it.ratingKey == ratingKey }?.let { return withReleaseDates(listOf(it)).first() }
         val id = ratingKey.removePrefix(UPCOMING_PREFIX)
         val token = session.accountToken() ?: return null
         val found = runCatching {
@@ -363,7 +367,70 @@ class PlexLibrary(private val session: PlexSession) {
             catalogue(url, token).firstOrNull()
         }.getOrNull() ?: return null
         val major = found.studios.map { it.tag }.plus(listOfNotNull(found.studio)).firstOrNull(::isMajorStudio) ?: found.studio
-        return found.copy(ratingKey = ratingKey, studio = major)
+        return withReleaseDates(listOf(found.copy(ratingKey = ratingKey, studio = major))).first()
+    }
+
+    /** TMDB id -> (when fetched, US theatrical, digital and Blu-ray/DVD dates as yyyy-MM-dd). */
+    private val releaseDatesCache = ConcurrentHashMap<String, Pair<Long, ReleaseDates>>()
+
+    private data class ReleaseDates(val theatrical: String?, val digital: String?, val physical: String?)
+
+    /** Whether TMDB accepts [key]; Settings checks it as it's typed. */
+    suspend fun checkTmdbKey(key: String): Boolean = runCatching { tmdb("configuration", key.trim()) != null }.getOrDefault(false)
+
+    /** A TMDB API call. Takes either kind of key: the short API key, or the long read access token. */
+    private suspend fun tmdb(path: String, key: String): JsonObject? {
+        val token = key.startsWith("eyJ")
+        val url = "https://api.themoviedb.org/3/$path".toHttpUrl().newBuilder()
+            .apply { if (!token) addQueryParameter("api_key", key) }
+            .build()
+        val headers = buildMap {
+            put("Accept", "application/json")
+            if (token) put("Authorization", "Bearer $key")
+        }
+        val body = http.getOther(url, headers) ?: return null
+        return kotlinx.serialization.json.Json.parseToJsonElement(body) as? JsonObject
+    }
+
+    /**
+     * New & Coming Soon movies with TMDB's US release dates, once a TMDB key is set in Settings.
+     * Plex only knows one release date, which can be another country's, and nothing about
+     * streaming or Blu-ray: TMDB's theatrical date replaces it, and its digital and Blu-ray/DVD
+     * dates are added once a studio announces them. Kept for half a day.
+     */
+    private suspend fun withReleaseDates(items: List<PlexItem>): List<PlexItem> {
+        val key = session.tmdbKey() ?: return items
+        return coroutineScope {
+            items.map { item ->
+                async {
+                    val id = item.externalIds.firstOrNull { it.id.startsWith("tmdb://") }?.id?.removePrefix("tmdb://")
+                        ?: return@async item
+                    val dates = releaseDatesCache[id]?.takeIf { System.currentTimeMillis() - it.first < 12 * 3_600_000L }?.second
+                        ?: fetchReleaseDates(id, key)?.also { releaseDatesCache[id] = System.currentTimeMillis() to it }
+                        ?: return@async item
+                    item.copy(
+                        originallyAvailableAt = dates.theatrical ?: item.originallyAvailableAt,
+                        digitalRelease = dates.digital,
+                        physicalRelease = dates.physical,
+                        releaseDatesKnown = true,
+                    )
+                }
+            }.map { it.await() }
+        }
+    }
+
+    private suspend fun fetchReleaseDates(tmdbId: String, key: String): ReleaseDates? {
+        val root = runCatching { tmdb("movie/$tmdbId/release_dates", key) }.getOrNull() ?: return null
+        val us = (root["results"] as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }
+            .firstOrNull { it["iso_3166_1"]?.jsonPrimitive?.contentOrNull == "US" }
+        // TMDB's types: 1 premiere, 2 limited theatrical, 3 theatrical, 4 digital, 5 physical, 6 TV.
+        val dates = (us?.get("release_dates") as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }.mapNotNull { d ->
+            val type = d["type"]?.jsonPrimitive?.intOrNull ?: return@mapNotNull null
+            val date = d["release_date"]?.jsonPrimitive?.contentOrNull?.take(10) ?: return@mapNotNull null
+            type to date
+        }
+        fun earliest(type: Int) = dates.filter { it.first == type }.minOfOrNull { it.second }
+        return ReleaseDates(theatrical = earliest(3) ?: earliest(2), digital = earliest(4), physical = earliest(5))
     }
 
     private fun String?.isRottenTomatoes() = this?.startsWith("rottentomatoes://") == true

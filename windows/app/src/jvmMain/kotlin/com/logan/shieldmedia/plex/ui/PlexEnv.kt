@@ -87,17 +87,35 @@ internal val PlexItem.isUpcoming: Boolean get() = ratingKey.startsWith(com.logan
 
 /** When an [isUpcoming] movie comes out: "Dec 16" ("Mar 11, 2027" after this year), or "Out Nov 25" once it has. */
 internal fun PlexItem.releaseLabel(): String? {
-    val date = originallyAvailableAt?.let { runCatching { java.time.LocalDate.parse(it) }.getOrNull() } ?: return null
-    val today = java.time.LocalDate.now()
-    val pattern = if (date.year == today.year) "MMM d" else "MMM d, yyyy"
-    val day = date.format(java.time.format.DateTimeFormatter.ofPattern(pattern, java.util.Locale.getDefault()))
-    return if (date.isAfter(today)) day else "Out $day"
+    val day = releaseDay(originallyAvailableAt) ?: return null
+    return if (isFuture(originallyAvailableAt)) day else "Out $day"
+}
+
+/** "Dec 16", or "Mar 11, 2027" outside this year, from a yyyy-MM-dd date. */
+internal fun releaseDay(iso: String?): String? {
+    val date = iso?.let { runCatching { java.time.LocalDate.parse(it.take(10)) }.getOrNull() } ?: return null
+    val pattern = if (date.year == java.time.LocalDate.now().year) "MMM d" else "MMM d, yyyy"
+    return date.format(java.time.format.DateTimeFormatter.ofPattern(pattern, java.util.Locale.getDefault()))
+}
+
+internal fun isFuture(iso: String?): Boolean =
+    iso?.let { runCatching { java.time.LocalDate.parse(it.take(10)).isAfter(java.time.LocalDate.now()) }.getOrNull() } == true
+
+/** "Digital Jan 6", "On digital now", or with [announced] "Digital date not announced" (TMDB asked, nothing yet). */
+internal fun PlexItem.digitalLabel(announced: Boolean = false): String? = when {
+    digitalRelease != null -> if (isFuture(digitalRelease)) "Digital ${releaseDay(digitalRelease)}" else "On digital now"
+    announced && releaseDatesKnown -> "Digital date not announced"
+    else -> null
 }
 
 /** The strip across an [isUpcoming] poster: "OUT NOW" (highlighted) once released, else "DEC 16". */
 internal fun PlexItem.upcomingRibbon(): Pair<String, Boolean>? {
     val label = releaseLabel() ?: return null
-    return if (label.startsWith("Out ")) "OUT NOW" to true else label.substringBefore(',').uppercase() to false
+    return when {
+        digitalRelease != null && !isFuture(digitalRelease) -> "ON DIGITAL" to true
+        label.startsWith("Out ") -> (if (releaseDatesKnown) "IN THEATERS" else "OUT NOW") to true
+        else -> label.substringBefore(',').uppercase() to false
+    }
 }
 
 internal fun PlexItem.cardText(): Pair<String, String?> = if (isUpcoming) title to (studio ?: releaseLabel()) else when (type) {
@@ -126,7 +144,7 @@ internal fun formatTimestamp(ms: Long): String {
 
 /** "2019 · 2h 14m · 🍅 92% · 🍿 85%" — the quiet facts line under a title. */
 internal fun PlexItem.factsLine(): String = if (isUpcoming) {
-    listOfNotNull(releaseLabel()?.let { if (it.startsWith("Out ")) it else "Coming $it" }, studio, contentRating).joinToString("  ·  ")
+    listOfNotNull(releaseLabel()?.let { if (it.startsWith("Out ")) it else "Coming $it" }, digitalLabel(), studio, contentRating).joinToString("  ·  ")
 } else (
     listOfNotNull(
         if (type == "episode") listOfNotNull(episodeLabel, originallyAvailableAt?.take(4)).joinToString(" · ") else year?.toString(),

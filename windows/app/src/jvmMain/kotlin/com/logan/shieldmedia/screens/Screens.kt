@@ -107,6 +107,7 @@ fun SettingsScreen(
                             )
                         }
                         item { SpeedTestRow(plexLibrary, s.server) }
+                        item { TmdbKeyRow(plexSession, plexLibrary) }
                         item {
                             ShieldListItem(
                                 selected = false,
@@ -332,6 +333,39 @@ private fun SettingRow(label: String, checked: Boolean, onChange: (Boolean) -> U
  * Measures how fast movies come from the Plex server to this PC, and what that means for which
  * files will play smoothly. Movie pages warn about files bigger than the result.
  */
+@Composable
+private fun TmdbKeyRow(session: PlexSession, library: PlexLibrary) {
+    var key by remember { mutableStateOf<String?>(null) }
+    var status by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(Unit) { key = session.tmdbKey().orEmpty() }
+    val current = key ?: return
+    // Saved and checked shortly after typing stops.
+    LaunchedEffect(current) {
+        kotlinx.coroutines.delay(700)
+        session.setTmdbKey(current)
+        status = when {
+            current.isBlank() -> null
+            library.checkTmdbKey(current) -> "Key works: New & Coming Soon shows streaming and Blu-ray dates."
+            else -> "TMDB didn't accept this key. Check it was copied in full."
+        }
+    }
+    Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+        com.logan.shieldmedia.designsystem.ShieldTextField(
+            label = "TMDB API key (optional)",
+            value = current,
+            onValueChange = { key = it },
+            placeholder = "From themoviedb.org: Settings, then API",
+            password = true,
+        )
+        Text(
+            status ?: "Adds when New & Coming Soon movies come to streaming and Blu-ray.",
+            style = MaterialTheme.typography.bodySmall,
+            color = if (status?.startsWith("TMDB didn't") == true) ShieldColors.Accent else ShieldColors.OnSurfaceMuted,
+            modifier = Modifier.padding(top = 6.dp),
+        )
+    }
+}
+
 @Composable
 private fun SpeedTestRow(library: PlexLibrary, server: ActiveServer) {
     val scope = rememberCoroutineScope()
