@@ -562,7 +562,7 @@ private fun MainScaffold(
                             .map { it.homeMajorTitles }
                             .collectAsState(initial = null)
                         // Waits for the setting, so Home doesn't load one way and then the other.
-                        majorOnly?.let { major -> plex { env -> PlexHomeScreen(env, onOpen = openItem, onPlay = onPlayPlex, majorOnly = major, onPlayUrl = { uri, title -> onPlay(uri, title, 0L) }) } }
+                        majorOnly?.let { major -> plex { env -> PlexHomeScreen(env, onOpen = openItem, onPlay = onPlayPlex, majorOnly = major) } }
                     }
                     composable(
                         LIBRARY_ROUTE,

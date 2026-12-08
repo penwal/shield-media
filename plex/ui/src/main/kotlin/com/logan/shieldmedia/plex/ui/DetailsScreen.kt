@@ -93,6 +93,12 @@ class PlexDetailsViewModel(private val env: PlexEnv, private val ratingKey: Stri
     }
 
     fun load() = viewModelScope.launch {
+        // A New & Coming Soon movie isn't on the server: its page comes from Plex's online catalogue.
+        if (ratingKey.startsWith(com.logan.shieldmedia.plex.UPCOMING_PREFIX)) {
+            val found = runCatching { env.library.upcomingItem(ratingKey) }.getOrNull()
+            _item.value = found?.let { Loadable.Ready(it) } ?: Loadable.Failed("Plex has no details for this movie right now.")
+            return@launch
+        }
         launch {
             env.library.continueWatching(env.server)?.items?.map { it.ratingKey }?.toSet()?.let { continueWatching = it }
         }
@@ -257,8 +263,10 @@ private fun DetailsHero(env: PlexEnv, item: PlexItem, vm: PlexDetailsViewModel, 
                 modifier = Modifier.widthIn(max = 640.dp),
             )
         }
+        // Not on the server yet: nothing to play, just when it comes out.
+        if (item.isUpcoming) ComingSoonBanner(item)
         val playFocus = remember { FocusRequester() }
-        Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+        if (!item.isUpcoming) Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
             val playable = if (item.type == "show") vm.nextEpisode else item
             val resumeAt = playable?.viewOffset?.takeIf { it > 0 }
             val primaryLabel = buildString {
@@ -294,7 +302,7 @@ private fun DetailsHero(env: PlexEnv, item: PlexItem, vm: PlexDetailsViewModel, 
                 )
             }
         }
-        TogetherHint()
+        if (!item.isUpcoming) TogetherHint()
         val credits = listOfNotNull(
             item.genres.take(3).joinToString(", ") { it.tag }.ifBlank { null },
             item.directors.firstOrNull()?.let { "Directed by ${it.tag}" },
@@ -406,6 +414,25 @@ private fun CastRow(env: PlexEnv, item: PlexItem) {
 }
 
 /** While hosting a watch-together room: Play here opens it for everyone in the room. */
+@Composable
+private fun ComingSoonBanner(item: PlexItem) {
+    val label = item.releaseLabel()
+    Column(Modifier.padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(
+            "Coming Soon",
+            style = MaterialTheme.typography.displaySmall,
+            fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
+            color = ShieldColors.Accent,
+        )
+        val line = when {
+            label == null -> "Not on your server yet"
+            label.startsWith("Out ") -> "Released ${label.removePrefix("Out ")}  ·  not on your server yet"
+            else -> "Releases $label"
+        }
+        Text(line, style = MaterialTheme.typography.titleMedium, color = ShieldColors.OnSurfaceMuted)
+    }
+}
+
 @Composable
 private fun TogetherHint() {
     val together = com.logan.shieldmedia.together.LocalWatchTogether.current ?: return

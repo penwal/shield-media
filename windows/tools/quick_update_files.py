@@ -80,6 +80,11 @@ def main():
             for name in names:
                 full = os.path.join(dirpath, name)
                 path = os.path.relpath(full, root).replace(os.sep, "/")
+                # The launcher (Plex Reforged.exe) changes every version only because jpackage
+                # stamps the version into it. It's left off the list, so quick updates keep the
+                # installed one: the app reads its version from the .cfg, which is updated.
+                if "/" not in path and path.lower().endswith(".exe"):
+                    continue
                 entry = {"path": path, "sha256": sha256(full), "size": os.path.getsize(full), "url": None}
                 old = before.get(path) if before is not None else None
                 if old and old["sha256"] == entry["sha256"]:

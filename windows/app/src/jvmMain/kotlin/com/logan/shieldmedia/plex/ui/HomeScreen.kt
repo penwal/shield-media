@@ -81,6 +81,7 @@ class PlexHomeViewModel(
     /**
      * Re-fetched whenever Home is shown again, so Continue Watching reflects what was just played.
      * The lineup is chosen here rather than following Plex's Home settings: Continue Watching,
+     * Recommended for You,
      * then movies (released, added), shows (released, added), and Plex's seasonal row if one is on.
      * Premium (Blu-Ray) libraries keep to their own screen.
      */
@@ -90,6 +91,20 @@ class PlexHomeViewModel(
         // holds Home up for long.
         val upcoming = viewModelScope.async {
             runCatching { kotlinx.coroutines.withTimeoutOrNull(8_000) { env.library.comingSoon(env.server) } }.getOrNull().orEmpty()
+        }
+        // Recommended for You: this profile's history against every unwatched movie. Worked out
+        // alongside the other rows, and never holds Home up for long either.
+        val recommended = viewModelScope.async {
+            runCatching {
+                kotlinx.coroutines.withTimeoutOrNull(10_000) {
+                    val movieSections = env.library.sections(env.server).filter { it.type == "movie" }
+                    env.library.recommendedMovies(
+                        env.server,
+                        historySections = movieSections.map { it.key },
+                        candidateSections = movieSections.filterNot { isPremiumLibrary(it.title) }.map { it.key },
+                    )
+                }
+            }.getOrNull().orEmpty()
         }
         val result = runCatching {
             val sections = env.library.sections(env.server)
@@ -136,6 +151,9 @@ class PlexHomeViewModel(
                 env.library.continueWatching(env.server)
                     ?.let { h -> h.copy(items = h.items.filterNot { it.isPremium() }) }
                     ?.takeIf { it.items.isNotEmpty() },
+                recommended.await().takeIf { it.isNotEmpty() }
+                    ?.let { PlexHub(hubIdentifier = RECOMMENDED_HUB, context = RECOMMENDED_HUB, title = "Recommended for You", type = "movie", items = it) }
+                    ?.let { if (majorOnly) majorOnly(it) else it },
                 if (majorOnly) majorRow(released, "originallyAvailableAt:desc") else released,
                 if (majorOnly) majorRow(added, "addedAt:desc") else added,
                 upcoming.await().takeIf { it.isNotEmpty() }?.let {
@@ -189,6 +207,7 @@ private val lastHubs = java.util.concurrent.ConcurrentHashMap<String, List<PlexH
 
 /** Major-studio movies not out yet (PlexLibrary.comingSoon); OK plays a trailer. */
 private const val COMING_SOON_HUB = "reforged.coming-soon"
+private const val RECOMMENDED_HUB = "reforged.recommended"
 
 internal fun PlexHub.isContinueWatching() =
     hubIdentifier.contains("continue", ignoreCase = true) || hubIdentifier.contains("ondeck", ignoreCase = true)
@@ -201,31 +220,9 @@ fun PlexHomeScreen(
     onOpen: (PlexItem) -> Unit,
     onPlay: PlexPlayHandler,
     majorOnly: Boolean = false,
-    /** Plays a video by URL (New & Coming Soon trailers): uri, title. */
-    onPlayUrl: (String, String) -> Unit = { _, _ -> },
 ) {
     val vm = viewModel(key = "home-${env.key}-$majorOnly") { PlexHomeViewModel(env, majorOnly) }
     val hubs by vm.hubs.collectAsStateWithLifecycle()
-    val scope = androidx.compose.runtime.rememberCoroutineScope()
-    var notice by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(notice) {
-        if (notice != null) {
-            kotlinx.coroutines.delay(3_000)
-            notice = null
-        }
-    }
-    // New & Coming Soon movies aren't on the server, so there's no page to open: OK plays the trailer.
-    val open: (PlexItem) -> Unit = { item ->
-        if (!item.isUpcoming) {
-            onOpen(item)
-        } else {
-            scope.launch {
-                val url = env.library.upcomingTrailerUrl(item)
-                if (url != null) onPlayUrl(url, "${item.title}  ·  Trailer") else notice = "No trailer for ${item.title} yet"
-            }
-        }
-    }
-
     LaunchedEffect(Unit) { vm.refresh() }
 
     Box(Modifier.fillMaxSize()) {
@@ -255,25 +252,13 @@ fun PlexHomeScreen(
                             verticalArrangement = Arrangement.spacedBy(Spacing.RowGap - 14.dp),
                         ) {
                             itemsIndexed(state.value, key = { _, hub -> hub.hubIdentifier + hub.title }) { rowIndex, hub ->
-                                HubRow(env, hub, vm, isFirstRow = rowIndex == 0, onOpen = open, onPlay = onPlay)
+                                HubRow(env, hub, vm, isFirstRow = rowIndex == 0, onOpen = onOpen, onPlay = onPlay)
                             }
                         }
                     }
                     RestoreFocus(vm.focus, ready = true)
                 }
             }
-        }
-        notice?.let {
-            Text(
-                it,
-                style = MaterialTheme.typography.bodyMedium,
-                color = ShieldColors.OnSurface,
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(bottom = 48.dp)
-                    .background(ShieldColors.Surface, androidx.compose.foundation.shape.RoundedCornerShape(10.dp))
-                    .padding(horizontal = 20.dp, vertical = 12.dp),
-            )
         }
     }
 }

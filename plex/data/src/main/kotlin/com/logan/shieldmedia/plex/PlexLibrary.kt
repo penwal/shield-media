@@ -4,6 +4,8 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import java.util.concurrent.ConcurrentHashMap
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 
@@ -159,6 +161,85 @@ class PlexLibrary(private val session: PlexSession) {
 
     // ---- coming soon (Plex's online catalogue, not the server) ----
 
+    /** "server id|token" -> (when worked out, the picks). */
+    private val recommendedCache = ConcurrentHashMap<String, Pair<Long, List<PlexItem>>>()
+
+    /**
+     * Home's "Recommended for You": unwatched movies from [candidateSections], ranked against
+     * what this profile has watched in [historySections] (the server answers for whoever's token
+     * [server] carries, so each profile gets its own). A movie scores for being on Plex's similar
+     * list of a recent watch, for genres the profile watches most, and for sharing directors or
+     * main cast with it; recent watches count more, and well-rated films get a small lift. Empty
+     * until the profile has watched a few movies. Worked out again after half an hour.
+     */
+    suspend fun recommendedMovies(server: ActiveServer, historySections: List<String>, candidateSections: List<String>): List<PlexItem> {
+        val cacheKey = "${server.id}|${server.token.hashCode()}"
+        recommendedCache[cacheKey]?.let { (at, items) -> if (System.currentTimeMillis() - at < 30 * 60_000L) return items }
+        val (history, unwatched) = coroutineScope {
+            val history = historySections.map { key ->
+                async { runCatching { sectionItems(server, key, 0, 40, "lastViewedAt:desc").metadata }.getOrDefault(emptyList()) }
+            }
+            val unwatched = candidateSections.map { key ->
+                async { runCatching { sectionItems(server, key, 0, 5000, "addedAt:desc", unwatched = true).metadata }.getOrDefault(emptyList()) }
+            }
+            history.flatMap { it.await() } to unwatched.flatMap { it.await() }
+        }
+        // The same film can sit in two libraries (a Blu-Ray copy): its most recent watch counts once.
+        val seeds = history.filter { it.lastViewedAt != null && (it.viewCount ?: 0) > 0 }
+            .sortedByDescending { it.lastViewedAt }
+            .distinctBy { it.guid ?: it.ratingKey }
+            .take(30)
+        if (seeds.size < 3) return emptyList()
+        val seen = seeds.mapNotNull { it.guid }.toSet()
+        val weight = seeds.mapIndexed { i, seed ->
+            seed to (1.0 / (1 + i * 0.12)) * (1 + ((seed.viewCount ?: 1) - 1).coerceAtMost(3) * 0.1)
+        }
+        val total = weight.sumOf { it.second }
+        val genres = HashMap<String, Double>()
+        val directors = HashMap<String, Double>()
+        val cast = HashMap<String, Double>()
+        for ((seed, w) in weight) {
+            seed.genres.forEach { genres.merge(it.tag, w / total, Double::plus) }
+            seed.directors.forEach { directors.merge(it.tag, w, Double::plus) }
+            seed.roles.take(3).forEach { cast.merge(it.tag, w, Double::plus) }
+        }
+        // Plex's own "similar" lists for the ten latest watches. They can be way off (a 1989
+        // martial-arts film listed Toy Story 5), so a match only counts fully when it shares a
+        // genre with the film that listed it.
+        val similar = HashMap<String, Double>()
+        coroutineScope {
+            weight.take(10).map { (seed, w) ->
+                async {
+                    val seedGenres = seed.genres.map { it.tag }.toSet()
+                    runCatching { server.container("/library/metadata/${seed.ratingKey}/similar", "count" to 20).metadata }
+                        .getOrDefault(emptyList())
+                        .map { it to if (it.genres.any { g -> g.tag in seedGenres }) w else w * 0.2 }
+                }
+            }.flatMap { it.await() }
+        }.forEach { (item, w) -> item.guid?.let { similar.merge(it, w, Double::plus) } }
+
+        val picks = unwatched
+            .filter { (it.viewOffset ?: 0) <= 0 && it.guid !in seen }
+            .distinctBy { it.guid ?: it.ratingKey }
+            .map { movie ->
+                val genreFit = if (movie.genres.isEmpty()) 0.0 else movie.genres.sumOf { genres[it.tag] ?: 0.0 } / movie.genres.size
+                val directorFit = movie.directors.sumOf { directors[it.tag] ?: 0.0 }.coerceAtMost(1.0)
+                val castFit = movie.roles.take(3).sumOf { cast[it.tag] ?: 0.0 }.coerceAtMost(2.0)
+                val quality = ((movie.audienceRating ?: movie.rating ?: 6.0) / 10).coerceIn(0.0, 1.0)
+                // Weighed so the profile's own taste leads and Plex's similar lists only help: the next
+                // Hunger Games (same director, cast and genres) should beat a stray similar match.
+                val score = 2.0 * (similar[movie.guid] ?: 0.0).coerceAtMost(1.5) + 5.0 * genreFit + 1.5 * directorFit +
+                    0.8 * castFit + 0.5 * quality
+                movie to score
+            }
+            .filter { (_, score) -> score > 2.5 }
+            .sortedByDescending { it.second }
+            .take(20)
+            .map { it.first }
+        recommendedCache[cacheKey] = System.currentTimeMillis() to picks
+        return picks
+    }
+
     private var comingSoonCache: Pair<Long, List<PlexItem>>? = null
     /** "server id|guid" -> (when checked, on the server). */
     private val onServerCache = ConcurrentHashMap<String, Pair<Long, Boolean>>()
@@ -168,7 +249,7 @@ class PlexLibrary(private val session: PlexSession) {
      * doesn't have yet, and those coming out in the next month: the 15 nearest today, in date
      * order (the oldest releases and the furthest off drop first). From Plex's online
      * catalogue, so they have no server ratingKey: theirs starts with [UPCOMING_PREFIX] (see
-     * [upcomingTrailerUrl]). Their [PlexItem.studio] is the major studio behind them.
+     * [upcomingItem]). Their [PlexItem.studio] is the major studio behind them.
      */
     suspend fun comingSoon(server: ActiveServer): List<PlexItem> {
         val today = java.time.LocalDate.now().toString()
@@ -209,7 +290,7 @@ class PlexLibrary(private val session: PlexSession) {
                 .addQueryParameter("X-Plex-Container-Start", "0")
                 .addQueryParameter("X-Plex-Container-Size", size.toString())
                 .build()
-            http.get(url, session.clientInfo, token, MediaContainerResponse.serializer()).container.metadata
+            catalogue(url, token)
         }.getOrDefault(emptyList())
         val candidates = coroutineScope {
             listOf(
@@ -234,7 +315,7 @@ class PlexLibrary(private val session: PlexSession) {
                 async {
                     runCatching {
                         val url = "https://metadata.provider.plex.tv/library/metadata/${chunk.joinToString(",")}".toHttpUrl()
-                        http.get(url, session.clientInfo, token, MediaContainerResponse.serializer()).container.metadata
+                        catalogue(url, token)
                     }.getOrDefault(emptyList())
                 }
             }.flatMap { it.await() }
@@ -255,25 +336,34 @@ class PlexLibrary(private val session: PlexSession) {
     }
 
     /**
-     * The sharpest trailer of a [comingSoon] movie (the main one first), streamed from Plex's
-     * trailer service. Null if it has none yet.
+     * Entries from Plex's online catalogue, read loosely. Some carry trailer files whose ids
+     * aren't numbers, which [PlexItem] can't take: read strictly, one of those would lose the
+     * whole list (Sunrise on the Reaping went missing that way). Files aren't needed for these
+     * pages, so they're left out, and an entry that still doesn't fit is skipped on its own.
      */
-    suspend fun upcomingTrailerUrl(item: PlexItem): String? {
-        val id = item.ratingKey.removePrefix(UPCOMING_PREFIX).takeIf { item.ratingKey.startsWith(UPCOMING_PREFIX) } ?: return null
+    private suspend fun catalogue(url: HttpUrl, token: String): List<PlexItem> {
+        val root = http.get(url, session.clientInfo, token, JsonObject.serializer())
+        val entries = (root["MediaContainer"] as? JsonObject)?.get("Metadata") as? JsonArray ?: return emptyList()
+        return entries.mapNotNull { entry ->
+            val fields = entry as? JsonObject ?: return@mapNotNull null
+            runCatching { plexJson.decodeFromJsonElement(PlexItem.serializer(), JsonObject(fields - "Media")) }.getOrNull()
+        }
+    }
+
+    /**
+     * The page of a [comingSoon] movie (its ratingKey starts with [UPCOMING_PREFIX]): the entry
+     * Home already holds, else fetched from Plex's online catalogue. Null if Plex doesn't know it.
+     */
+    suspend fun upcomingItem(ratingKey: String): PlexItem? {
+        comingSoonCache?.second?.firstOrNull { it.ratingKey == ratingKey }?.let { return it }
+        val id = ratingKey.removePrefix(UPCOMING_PREFIX)
         val token = session.accountToken() ?: return null
-        val extras = runCatching {
-            val url = "https://metadata.provider.plex.tv/library/metadata/$id/extras".toHttpUrl()
-            http.get(url, session.clientInfo, token, MediaContainerResponse.serializer()).container.metadata
+        val found = runCatching {
+            val url = "https://metadata.provider.plex.tv/library/metadata/$id".toHttpUrl()
+            catalogue(url, token).firstOrNull()
         }.getOrNull() ?: return null
-        val trailers = extras.filter { it.subtype == "trailer" }.ifEmpty { extras }
-        val best = trailers.withIndex()
-            .flatMap { (i, t) -> t.media.mapNotNull { m -> m.parts.firstOrNull()?.let { p -> Triple(i, m, p) } } }
-            .maxWithOrNull(compareBy({ it.second.width ?: 0 }, { -it.first }, { it.second.bitrate ?: 0 }))
-            ?: return null
-        return "https://metadata.provider.plex.tv${best.third.key}".toHttpUrl().newBuilder()
-            .addQueryParameter("X-Plex-Token", token)
-            .build()
-            .toString()
+        val major = found.studios.map { it.tag }.plus(listOfNotNull(found.studio)).firstOrNull(::isMajorStudio) ?: found.studio
+        return found.copy(ratingKey = ratingKey, studio = major)
     }
 
     private fun String?.isRottenTomatoes() = this?.startsWith("rottentomatoes://") == true

@@ -134,6 +134,7 @@ data class PlexItem(
     val duration: Long? = null,
     val viewOffset: Long? = null,
     val viewCount: Int? = null,
+    val lastViewedAt: Long? = null,
     val leafCount: Int? = null,
     val viewedLeafCount: Int? = null,
     val childCount: Int? = null,
