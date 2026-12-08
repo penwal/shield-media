@@ -1,6 +1,5 @@
 package com.logan.shieldmedia.iptv
 
-import android.util.Xml
 import org.xmlpull.v1.XmlPullParser
 import java.io.BufferedInputStream
 import java.io.InputStream
@@ -9,7 +8,7 @@ import java.time.ZoneOffset
 import java.util.zip.GZIPInputStream
 
 /** A channel as read from a source, before it has a database id. */
-internal data class ParsedChannel(
+data class ParsedChannel(
     val key: String,
     val name: String,
     val url: String,
@@ -92,8 +91,9 @@ internal object XmltvParser {
         input: InputStream,
         onChannel: (id: String, displayName: String) -> Unit,
         onProgram: (channel: String, start: Long, stop: Long, title: String, desc: String?) -> Unit,
+        newParser: () -> XmlPullParser,
     ) {
-        val parser = Xml.newPullParser()
+        val parser = newParser()
         parser.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, false)
         parser.setInput(maybeGunzip(input), null)
 

@@ -7,12 +7,13 @@ import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 
 /**
+ * The TV app's live TV database ([IptvStore]; the code using it is shared with Windows).
  * Plain SQLite rather than Room: the EPG import is a bulk insert of up to millions of rows,
  * which is fastest with one compiled statement inside a transaction, and there is no
  * annotation processing to keep in step with the Kotlin/AGP versions.
  */
-internal class IptvStore(context: Context) :
-    SQLiteOpenHelper(context.applicationContext, "iptv.db", null, 1) {
+internal class AndroidIptvStore(context: Context) :
+    SQLiteOpenHelper(context.applicationContext, "iptv.db", null, 1), IptvStore {
 
     init {
         setWriteAheadLoggingEnabled(true) // guide stays readable while a sync writes
@@ -49,7 +50,7 @@ internal class IptvStore(context: Context) :
 
     // ---- playlists ----
 
-    fun playlists(): List<Playlist> = readableDatabase.rawQuery(
+    override fun playlists(): List<Playlist> = readableDatabase.rawQuery(
         """SELECT p.*, (SELECT COUNT(*) FROM channels c WHERE c.playlist_id = p.id) AS channel_count
            FROM playlists p ORDER BY p.id""",
         null,
@@ -75,7 +76,7 @@ internal class IptvStore(context: Context) :
         }
     }
 
-    fun insertPlaylist(p: Playlist): Long = writableDatabase.insertOrThrow(
+    override fun insertPlaylist(p: Playlist): Long = writableDatabase.insertOrThrow(
         "playlists",
         null,
         ContentValues().apply {
@@ -89,7 +90,7 @@ internal class IptvStore(context: Context) :
         },
     )
 
-    fun deletePlaylist(id: Long) = writableDatabase.transaction {
+    override fun deletePlaylist(id: Long) = writableDatabase.transaction {
         val args = arrayOf(id.toString())
         delete("programs", "playlist_id = ?", args)
         delete("channels", "playlist_id = ?", args)
@@ -97,7 +98,7 @@ internal class IptvStore(context: Context) :
         delete("playlists", "id = ?", args)
     }
 
-    fun markSynced(id: Long, epg: Boolean) {
+    override fun markSynced(id: Long, epg: Boolean) {
         writableDatabase.update(
             "playlists",
             ContentValues().apply { put(if (epg) "last_epg_sync" else "last_sync", System.currentTimeMillis()) },
@@ -108,7 +109,7 @@ internal class IptvStore(context: Context) :
 
     // ---- channels ----
 
-    fun replaceChannels(playlistId: Long, channels: List<ParsedChannel>) = writableDatabase.transaction {
+    override fun replaceChannels(playlistId: Long, channels: List<ParsedChannel>) = writableDatabase.transaction {
         delete("channels", "playlist_id = ?", arrayOf(playlistId.toString()))
         val stmt = compileStatement(
             """INSERT INTO channels (playlist_id, channel_key, number, name, logo, group_name, stream_url,
@@ -130,7 +131,7 @@ internal class IptvStore(context: Context) :
         }
     }
 
-    fun channels(playlistId: Long, filter: ChannelFilter): List<Channel> {
+    override fun channels(playlistId: Long, filter: ChannelFilter): List<Channel> {
         val (where, args) = when (filter) {
             ChannelFilter.All -> "c.playlist_id = ?" to arrayOf(playlistId.toString())
             ChannelFilter.Favorites -> "c.playlist_id = ? AND f.channel_key IS NOT NULL" to arrayOf(playlistId.toString())
@@ -141,47 +142,73 @@ internal class IptvStore(context: Context) :
                LEFT JOIN favorites f ON f.playlist_id = c.playlist_id AND f.channel_key = c.channel_key
                WHERE $where ORDER BY c.sort_index""",
             args,
+        ).use { c -> buildList { while (c.moveToNext()) add(c.toChannel()) } }
+    }
+
+    override fun searchChannels(playlistId: Long, query: String, limit: Int): List<Channel> {
+        val number = (query.toLongOrNull() ?: -1L).toString()
+        return readableDatabase.rawQuery(
+            """SELECT c.*, f.channel_key IS NOT NULL AS fav FROM channels c
+               LEFT JOIN favorites f ON f.playlist_id = c.playlist_id AND f.channel_key = c.channel_key
+               WHERE c.playlist_id = ? AND (c.name LIKE ? ESCAPE '!' OR c.number = ?)
+               ORDER BY c.number = ? DESC, c.name LIKE ? ESCAPE '!' DESC, c.sort_index
+               LIMIT ?""",
+            arrayOf(playlistId.toString(), query.likeContains(), number, number, query.likeStartsWith(), limit.toString()),
+        ).use { c -> buildList { while (c.moveToNext()) add(c.toChannel()) } }
+    }
+
+    override fun searchPrograms(playlistId: Long, query: String, from: Long, limit: Int): List<Pair<Channel, Program>> {
+        val pattern = query.likeContains()
+        return readableDatabase.rawQuery(
+            """SELECT c.*, f.channel_key IS NOT NULL AS fav, p.epg_id AS p_epg, p.start, p.stop, p.title, p.description
+               FROM programs p
+               JOIN channels c ON c.playlist_id = p.playlist_id AND c.epg_id = p.epg_id
+               LEFT JOIN favorites f ON f.playlist_id = c.playlist_id AND f.channel_key = c.channel_key
+               WHERE p.playlist_id = ? AND p.stop > ? AND (p.title LIKE ? ESCAPE '!' OR p.description LIKE ? ESCAPE '!')
+               ORDER BY p.title LIKE ? ESCAPE '!' DESC, p.start, c.sort_index
+               LIMIT ?""",
+            arrayOf(playlistId.toString(), from.toString(), pattern, pattern, pattern, (limit * 3).toString()),
         ).use { c ->
             buildList {
                 while (c.moveToNext()) {
-                    add(
-                        Channel(
-                            id = c.long("id"),
-                            playlistId = c.long("playlist_id"),
-                            key = c.str("channel_key")!!,
-                            number = c.int("number"),
-                            name = c.str("name")!!,
-                            logo = c.str("logo"),
-                            group = c.str("group_name")!!,
-                            streamUrl = c.str("stream_url")!!,
-                            epgId = c.str("epg_id"),
-                            catchupDays = c.int("catchup_days"),
-                            favorite = c.int("fav") == 1,
-                        ),
-                    )
+                    add(c.toChannel() to Program(c.str("p_epg")!!, c.long("start"), c.long("stop"), c.str("title")!!, c.str("description")))
                 }
             }
-        }
+        }.distinctBy { (_, p) -> p.epgId to p.start }.take(limit)
     }
 
+    private fun Cursor.toChannel() = Channel(
+        id = long("id"),
+        playlistId = long("playlist_id"),
+        key = str("channel_key")!!,
+        number = int("number"),
+        name = str("name")!!,
+        logo = str("logo"),
+        group = str("group_name")!!,
+        streamUrl = str("stream_url")!!,
+        epgId = str("epg_id"),
+        catchupDays = int("catchup_days"),
+        favorite = int("fav") == 1,
+    )
+
     /** Groups in playlist order (the order of each group's first channel). */
-    fun groups(playlistId: Long): List<String> = readableDatabase.rawQuery(
+    override fun groups(playlistId: Long): List<String> = readableDatabase.rawQuery(
         "SELECT group_name FROM channels WHERE playlist_id = ? GROUP BY group_name ORDER BY MIN(sort_index)",
         arrayOf(playlistId.toString()),
     ).use { c -> buildList { while (c.moveToNext()) add(c.getString(0)) } }
 
-    fun epgIds(playlistId: Long): Set<String> = readableDatabase.rawQuery(
+    override fun epgIds(playlistId: Long): Set<String> = readableDatabase.rawQuery(
         "SELECT DISTINCT epg_id FROM channels WHERE playlist_id = ? AND epg_id IS NOT NULL",
         arrayOf(playlistId.toString()),
     ).use { c -> buildSet { while (c.moveToNext()) add(c.getString(0)) } }
 
     /** Channels without a tvg-id, by lower-cased name, so the guide can match them on display name. */
-    fun unmatchedNames(playlistId: Long): Map<String, Long> = readableDatabase.rawQuery(
+    override fun unmatchedNames(playlistId: Long): Map<String, Long> = readableDatabase.rawQuery(
         "SELECT id, name FROM channels WHERE playlist_id = ? AND (epg_id IS NULL OR epg_id = '')",
         arrayOf(playlistId.toString()),
     ).use { c -> buildMap { while (c.moveToNext()) put(c.getString(1).normalizedName(), c.getLong(0)) } }
 
-    fun assignEpgIds(ids: Map<Long, String>) = writableDatabase.transaction {
+    override fun assignEpgIds(ids: Map<Long, String>) = writableDatabase.transaction {
         val stmt = compileStatement("UPDATE channels SET epg_id = ? WHERE id = ?")
         ids.forEach { (channelId, epgId) ->
             stmt.bindString(1, epgId)
@@ -190,7 +217,7 @@ internal class IptvStore(context: Context) :
         }
     }
 
-    fun setFavorite(playlistId: Long, key: String, favorite: Boolean) {
+    override fun setFavorite(playlistId: Long, key: String, favorite: Boolean) {
         if (favorite) {
             writableDatabase.insertWithOnConflict(
                 "favorites",
@@ -209,9 +236,9 @@ internal class IptvStore(context: Context) :
     // ---- programs ----
 
     /** Opens a bulk import; [ProgramWriter.finish] swaps the new guide in atomically. */
-    fun programWriter(playlistId: Long): ProgramWriter = ProgramWriter(writableDatabase, playlistId)
+    override fun programWriter(playlistId: Long): ProgramWriter = AndroidProgramWriter(writableDatabase, playlistId)
 
-    fun programs(playlistId: Long, epgIds: Collection<String>, from: Long, to: Long): Map<String, List<Program>> {
+    override fun programs(playlistId: Long, epgIds: Collection<String>, from: Long, to: Long): Map<String, List<Program>> {
         if (epgIds.isEmpty()) return emptyMap()
         val result = HashMap<String, MutableList<Program>>()
         // Chunked to stay under SQLite's bound-parameter limit.
@@ -233,9 +260,9 @@ internal class IptvStore(context: Context) :
     }
 }
 
-internal class ProgramWriter(private val db: SQLiteDatabase, private val playlistId: Long) {
+private class AndroidProgramWriter(private val db: SQLiteDatabase, private val playlistId: Long) : ProgramWriter {
     private val stmt = db.compileStatement("INSERT INTO programs VALUES (?,?,?,?,?,?)")
-    var count = 0
+    override var count = 0
         private set
 
     init {
@@ -243,7 +270,7 @@ internal class ProgramWriter(private val db: SQLiteDatabase, private val playlis
         db.delete("programs", "playlist_id = ?", arrayOf(playlistId.toString()))
     }
 
-    fun add(epgId: String, start: Long, stop: Long, title: String, description: String?) {
+    override fun add(epgId: String, start: Long, stop: Long, title: String, description: String?) {
         stmt.clearBindings()
         stmt.bindLong(1, playlistId)
         stmt.bindString(2, epgId)
@@ -255,18 +282,15 @@ internal class ProgramWriter(private val db: SQLiteDatabase, private val playlis
         count++
     }
 
-    fun finish() {
+    override fun finish() {
         db.setTransactionSuccessful()
         db.endTransaction()
     }
 
-    fun abort() {
+    override fun abort() {
         if (db.inTransaction()) db.endTransaction()
     }
 }
-
-internal fun String.normalizedName(): String =
-    lowercase().replace(Regex("""\b(hd|fhd|uhd|4k|sd)\b"""), "").replace(Regex("[^a-z0-9]"), "")
 
 private inline fun SQLiteDatabase.transaction(block: SQLiteDatabase.() -> Unit) {
     beginTransaction()

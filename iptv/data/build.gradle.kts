@@ -16,7 +16,10 @@ android {
     }
 }
 
+// The live TV code itself is in shared/ (both apps build it). This module adds the TV's side:
+// its SQLite database, SharedPreferences and XML reader (AndroidIptv.kt, AndroidIptvStore.kt).
 dependencies {
+    api(project(":shared"))
     api(libs.okhttp)
     api(libs.kotlinx.serialization.json)
     implementation(libs.androidx.datastore.preferences)

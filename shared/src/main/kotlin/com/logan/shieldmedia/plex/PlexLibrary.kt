@@ -4,7 +4,6 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import java.util.concurrent.ConcurrentHashMap
-import com.logan.shieldmedia.player.StreamQuality
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
@@ -541,6 +540,16 @@ class PlexLibrary(private val session: PlexSession) {
         if ((item.viewCount ?: 0) > 0) markWatched(server, item.ratingKey) else markUnwatched(server, item.ratingKey)
     }
 
+    /** Makes [streamId] the part's audio track for this account; Plex uses it when it converts. */
+    suspend fun selectAudioStream(server: ActiveServer, partId: Long, streamId: Long) {
+        http.send(
+            server.url("/library/parts/$partId", "audioStreamID" to streamId, "allParts" to 1),
+            session.clientInfo,
+            server.token,
+            method = "PUT",
+        )
+    }
+
     suspend fun markUnwatched(server: ActiveServer, ratingKey: String) {
         http.send(server.url("/:/unscrobble", "key" to ratingKey, "identifier" to "com.plexapp.plugins.library"), session.clientInfo, server.token)
     }
@@ -558,10 +567,19 @@ class PlexLibrary(private val session: PlexSession) {
 
     /**
      * Asks Plex to convert the item to HLS: as a last resort when the original file can't play
-     * here (no [quality]: best quality), or capped at [quality]'s bitrate and size. Direct stream
-     * (original video/audio when they fit) is preferred over a full transcode.
+     * here (no limits: best quality), or capped at [maxBitrateKbps] and [maxWidth]x[maxHeight]
+     * (Windows' streaming quality choice). Direct stream (original video/audio when they fit) is
+     * preferred over a full transcode.
      */
-    fun transcodeUrl(server: ActiveServer, item: PlexItem, offsetMs: Long, sessionId: String, quality: StreamQuality? = null): String {
+    fun transcodeUrl(
+        server: ActiveServer,
+        item: PlexItem,
+        offsetMs: Long,
+        sessionId: String,
+        maxBitrateKbps: Int? = null,
+        maxWidth: Int? = null,
+        maxHeight: Int? = null,
+    ): String {
         val query = mutableListOf<Pair<String, Any>>(
             "path" to "/library/metadata/${item.ratingKey}",
             "mediaIndex" to 0,
@@ -573,8 +591,8 @@ class PlexLibrary(private val session: PlexSession) {
             "directStream" to 1,
             "directStreamAudio" to 1,
             "videoQuality" to 100,
-            "maxVideoBitrate" to (quality?.maxBitrateKbps ?: 40_000),
-            "videoResolution" to (quality?.let { "${it.width}x${it.height}" } ?: "3840x2160"),
+            "maxVideoBitrate" to (maxBitrateKbps ?: 40_000),
+            "videoResolution" to "${maxWidth ?: 3840}x${maxHeight ?: 2160}",
             "subtitles" to "auto",
             "session" to sessionId,
             "X-Plex-Session-Identifier" to sessionId,
@@ -582,16 +600,6 @@ class PlexLibrary(private val session: PlexSession) {
         )
         http.identityQuery(session.clientInfo).forEach { (k, v) -> query += k to v }
         return server.url("/video/:/transcode/universal/start.m3u8", *query.toTypedArray()).toString()
-    }
-
-    /** Makes [streamId] the part's audio track for this account; Plex uses it when it converts. */
-    suspend fun selectAudioStream(server: ActiveServer, partId: Long, streamId: Long) {
-        http.send(
-            server.url("/library/parts/$partId", "audioStreamID" to streamId, "allParts" to 1),
-            session.clientInfo,
-            server.token,
-            method = "PUT",
-        )
     }
 
     /** The original file as a download (the server must allow downloads for this account). */

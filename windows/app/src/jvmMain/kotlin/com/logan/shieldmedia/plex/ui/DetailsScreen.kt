@@ -9,6 +9,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.graphics.vector.ImageVector
 import com.logan.shieldmedia.downloads.DownloadManager
 import com.logan.shieldmedia.downloads.DownloadState
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -271,7 +272,7 @@ private fun DetailsHero(env: PlexEnv, item: PlexItem, vm: PlexDetailsViewModel, 
             )
         }
         // Not on the server yet: nothing to play, just when it comes out.
-        if (item.isUpcoming) ComingSoonBanner(item)
+        if (item.isUpcoming) ComingSoonBanner(item, vm.focus)
         val playFocus = remember { FocusRequester() }
         if (!item.isUpcoming) Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
             val playable = if (item.type == "show") vm.nextEpisode else item
@@ -472,11 +473,17 @@ private fun CastRow(env: PlexEnv, item: PlexItem) {
     }
 }
 
-/** While hosting a watch-together room: Play here opens it for everyone in the room. */
+/**
+ * In place of the Play button on a film that isn't out yet. It takes the page's first focus,
+ * so the keyboard has somewhere to start when there's nothing to play.
+ */
 @Composable
-private fun ComingSoonBanner(item: PlexItem) {
+private fun ComingSoonBanner(item: PlexItem, focus: FocusMemory) {
     val label = item.releaseLabel()
-    Column(Modifier.padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    Column(
+        Modifier.padding(top = 8.dp).focusMemory(focus, "coming-soon", isDefault = true).focusable(),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
         Text(
             "Coming Soon",
             style = MaterialTheme.typography.displaySmall,
@@ -497,6 +504,7 @@ private fun ComingSoonBanner(item: PlexItem) {
     }
 }
 
+/** While hosting a watch-together room: Play here opens it for everyone in the room. */
 @Composable
 private fun TogetherHint() {
     val together = com.logan.shieldmedia.together.LocalWatchTogether.current ?: return

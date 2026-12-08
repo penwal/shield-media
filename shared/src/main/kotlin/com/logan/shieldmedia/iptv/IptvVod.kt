@@ -1,6 +1,5 @@
 package com.logan.shieldmedia.iptv
 
-import com.logan.shieldmedia.platform.SimplePrefs
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -65,8 +64,7 @@ data class VodProgress(val positionMs: Long, val durationMs: Long, val updatedAt
  * (providers can have tens of thousands of titles; there's no need to store them).
  * Progress is stored locally per account.
  */
-class IptvVodRepository(private val iptv: IptvRepository) {
-    private val progressPrefs = SimplePrefs("iptv_vod_progress")
+class IptvVodRepository(private val iptv: IptvRepository, private val progressPrefs: KeyValuePrefs) {
     private val listCache = HashMap<String, List<VodItem>>()
 
     /** The title whose page is open; kept here so it survives a trip to the player and back. */

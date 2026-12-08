@@ -17,12 +17,28 @@ class PlexException(val code: Int, message: String) : Exception(message) {
 /** Identity Plex wants on every request; it is how the device shows up under "Authorized Devices". */
 data class PlexClientInfo(
     val clientId: String,
+    val device: PlexDevice,
     val product: String = "Plex Reforged",
-    val version: String = "1.0.0",
 )
 
-/** How this PC shows up in Plex ("Authorized Devices", "Now Playing"). */
-private val deviceName: String = System.getenv("COMPUTERNAME")?.takeIf { it.isNotBlank() } ?: "Windows PC"
+/**
+ * What tells the two apps apart in Plex's eyes, given by each app when it makes its
+ * [PlexSession]: how it shows up under "Authorized Devices" and "Now Playing".
+ */
+data class PlexDevice(
+    /** "Android" or "Windows". */
+    val platform: String,
+    val platformVersion: String,
+    /** The kind of device ("SHIELD Android TV", "Windows PC"). */
+    val device: String,
+    /** This particular device's name (the TV's model, the PC's name). */
+    val deviceName: String,
+    val model: String,
+    /** The version Plex is told: kept as each app has always sent it. */
+    val clientVersion: String,
+    /** For messages: "the Shield's", "this PC's" (internet connection). */
+    val possessive: String,
+)
 
 internal val plexJson = Json {
     ignoreUnknownKeys = true
@@ -36,12 +52,12 @@ internal class PlexHttp(private val client: OkHttpClient) {
         put("Accept", "application/json")
         put("X-Plex-Client-Identifier", info.clientId)
         put("X-Plex-Product", info.product)
-        put("X-Plex-Version", info.version)
-        put("X-Plex-Platform", "Windows")
-        put("X-Plex-Platform-Version", System.getProperty("os.version").orEmpty())
-        put("X-Plex-Device", "Windows PC")
-        put("X-Plex-Device-Name", deviceName)
-        put("X-Plex-Model", "PC")
+        put("X-Plex-Version", info.device.clientVersion)
+        put("X-Plex-Platform", info.device.platform)
+        put("X-Plex-Platform-Version", info.device.platformVersion)
+        put("X-Plex-Device", info.device.device)
+        put("X-Plex-Device-Name", info.device.deviceName)
+        put("X-Plex-Model", info.device.model)
         if (token != null) put("X-Plex-Token", token)
     }
 

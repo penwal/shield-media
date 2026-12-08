@@ -13,7 +13,7 @@ import java.sql.Types
  * fastest with one prepared statement inside a transaction. Two connections in WAL mode: a long
  * guide import on the writer never blocks the guide being read.
  */
-internal class IptvStore(file: File = File(AppDirs.data, "iptv.db")) {
+internal class WindowsIptvStore(file: File = File(AppDirs.data, "iptv.db")) : IptvStore {
 
     private val url = "jdbc:sqlite:${file.absolutePath}"
     private val writer: Connection = DriverManager.getConnection(url).apply {
@@ -82,7 +82,7 @@ internal class IptvStore(file: File = File(AppDirs.data, "iptv.db")) {
 
     // ---- playlists ----
 
-    fun playlists(): List<Playlist> = read(
+    override fun playlists(): List<Playlist> = read(
         """SELECT p.*, (SELECT COUNT(*) FROM channels c WHERE c.playlist_id = p.id) AS channel_count
            FROM playlists p ORDER BY p.id""",
     ) { c ->
@@ -101,7 +101,7 @@ internal class IptvStore(file: File = File(AppDirs.data, "iptv.db")) {
         )
     }
 
-    fun insertPlaylist(p: Playlist): Long = write {
+    override fun insertPlaylist(p: Playlist): Long = write {
         prepareStatement(
             "INSERT INTO playlists (name, type, url, username, password, epg_url, user_agent) VALUES (?,?,?,?,?,?,?)",
         ).use { st ->
@@ -111,20 +111,20 @@ internal class IptvStore(file: File = File(AppDirs.data, "iptv.db")) {
         createStatement().use { s -> s.executeQuery("SELECT last_insert_rowid()").use { it.next(); it.getLong(1) } }
     }
 
-    fun deletePlaylist(id: Long) = transaction {
+    override fun deletePlaylist(id: Long): Unit = transaction {
         exec("DELETE FROM programs WHERE playlist_id = ?", id)
         exec("DELETE FROM channels WHERE playlist_id = ?", id)
         exec("DELETE FROM favorites WHERE playlist_id = ?", id)
         exec("DELETE FROM playlists WHERE id = ?", id)
     }
 
-    fun markSynced(id: Long, epg: Boolean) = write {
+    override fun markSynced(id: Long, epg: Boolean): Unit = write {
         exec("UPDATE playlists SET ${if (epg) "last_epg_sync" else "last_sync"} = ? WHERE id = ?", System.currentTimeMillis(), id)
     }
 
     // ---- channels ----
 
-    fun replaceChannels(playlistId: Long, channels: List<ParsedChannel>) = transaction {
+    override fun replaceChannels(playlistId: Long, channels: List<ParsedChannel>): Unit = transaction {
         exec("DELETE FROM channels WHERE playlist_id = ?", playlistId)
         prepareStatement(
             """INSERT INTO channels (playlist_id, channel_key, number, name, logo, group_name, stream_url,
@@ -139,7 +139,7 @@ internal class IptvStore(file: File = File(AppDirs.data, "iptv.db")) {
         }
     }
 
-    fun channels(playlistId: Long, filter: ChannelFilter): List<Channel> {
+    override fun channels(playlistId: Long, filter: ChannelFilter): List<Channel> {
         val (where, args) = when (filter) {
             ChannelFilter.All -> "c.playlist_id = ?" to arrayOf<Any?>(playlistId)
             ChannelFilter.Favorites -> "c.playlist_id = ? AND f.channel_key IS NOT NULL" to arrayOf<Any?>(playlistId)
@@ -154,13 +154,13 @@ internal class IptvStore(file: File = File(AppDirs.data, "iptv.db")) {
     }
 
     /** Channels whose name contains [query] (names that start with it first), or whose number is it. */
-    fun searchChannels(playlistId: Long, query: String, limit: Int): List<Channel> = read(
+    override fun searchChannels(playlistId: Long, query: String, limit: Int): List<Channel> = read(
         """SELECT c.*, f.channel_key IS NOT NULL AS fav FROM channels c
            LEFT JOIN favorites f ON f.playlist_id = c.playlist_id AND f.channel_key = c.channel_key
            WHERE c.playlist_id = ? AND (c.name LIKE ? ESCAPE '!' OR c.number = ?)
            ORDER BY c.number = ? DESC, c.name LIKE ? ESCAPE '!' DESC, c.sort_index
            LIMIT ?""",
-        playlistId, query.containsPattern(), query.toLongOrNull() ?: -1L, query.toLongOrNull() ?: -1L, query.startsWithPattern(), limit,
+        playlistId, query.likeContains(), query.toLongOrNull() ?: -1L, query.toLongOrNull() ?: -1L, query.likeStartsWith(), limit,
     ) { it.toChannel() }
 
     /**
@@ -168,8 +168,8 @@ internal class IptvStore(file: File = File(AppDirs.data, "iptv.db")) {
      * does, soonest first. Each comes with the channel that carries it (the first in playlist
      * order, when several channels share one guide).
      */
-    fun searchPrograms(playlistId: Long, query: String, from: Long, limit: Int): List<Pair<Channel, Program>> {
-        val pattern = query.containsPattern()
+    override fun searchPrograms(playlistId: Long, query: String, from: Long, limit: Int): List<Pair<Channel, Program>> {
+        val pattern = query.likeContains()
         return read(
             """SELECT c.*, f.channel_key IS NOT NULL AS fav, p.epg_id AS p_epg, p.start, p.stop, p.title, p.description
                FROM programs p
@@ -199,23 +199,23 @@ internal class IptvStore(file: File = File(AppDirs.data, "iptv.db")) {
     )
 
     /** Groups in playlist order (the order of each group's first channel). */
-    fun groups(playlistId: Long): List<String> = read(
+    override fun groups(playlistId: Long): List<String> = read(
         "SELECT group_name FROM channels WHERE playlist_id = ? GROUP BY group_name ORDER BY MIN(sort_index)",
         playlistId,
     ) { it.getString(1) }
 
-    fun epgIds(playlistId: Long): Set<String> = read(
+    override fun epgIds(playlistId: Long): Set<String> = read(
         "SELECT DISTINCT epg_id FROM channels WHERE playlist_id = ? AND epg_id IS NOT NULL",
         playlistId,
     ) { it.getString(1) }.toSet()
 
     /** Channels without a tvg-id, by lower-cased name, so the guide can match them on display name. */
-    fun unmatchedNames(playlistId: Long): Map<String, Long> = read(
+    override fun unmatchedNames(playlistId: Long): Map<String, Long> = read(
         "SELECT id, name FROM channels WHERE playlist_id = ? AND (epg_id IS NULL OR epg_id = '')",
         playlistId,
     ) { it.getString(2).normalizedName() to it.getLong(1) }.toMap()
 
-    fun assignEpgIds(ids: Map<Long, String>) = transaction {
+    override fun assignEpgIds(ids: Map<Long, String>): Unit = transaction {
         prepareStatement("UPDATE channels SET epg_id = ? WHERE id = ?").use { st ->
             ids.forEach { (channelId, epgId) ->
                 st.setString(1, epgId)
@@ -226,7 +226,7 @@ internal class IptvStore(file: File = File(AppDirs.data, "iptv.db")) {
         }
     }
 
-    fun setFavorite(playlistId: Long, key: String, favorite: Boolean) = write {
+    override fun setFavorite(playlistId: Long, key: String, favorite: Boolean): Unit = write {
         if (favorite) {
             exec("INSERT OR IGNORE INTO favorites (playlist_id, channel_key) VALUES (?,?)", playlistId, key)
         } else {
@@ -240,10 +240,10 @@ internal class IptvStore(file: File = File(AppDirs.data, "iptv.db")) {
      * Opens a bulk import on its own connection; [ProgramWriter.finish] swaps the new guide in
      * atomically. Other writes wait (busy timeout) while it runs, as they would on one connection.
      */
-    fun programWriter(playlistId: Long): ProgramWriter =
-        ProgramWriter(DriverManager.getConnection(url).apply { busyTimeout() }, playlistId)
+    override fun programWriter(playlistId: Long): ProgramWriter =
+        WindowsProgramWriter(DriverManager.getConnection(url).apply { busyTimeout() }, playlistId)
 
-    fun programs(playlistId: Long, epgIds: Collection<String>, from: Long, to: Long): Map<String, List<Program>> {
+    override fun programs(playlistId: Long, epgIds: Collection<String>, from: Long, to: Long): Map<String, List<Program>> {
         if (epgIds.isEmpty()) return emptyMap()
         val result = HashMap<String, MutableList<Program>>()
         // Chunked to stay under SQLite's bound-parameter limit.
@@ -262,9 +262,9 @@ internal class IptvStore(file: File = File(AppDirs.data, "iptv.db")) {
 }
 
 /** Writes a whole guide in one transaction on its own connection, closed by [finish] or [abort]. */
-internal class ProgramWriter(private val db: Connection, private val playlistId: Long) {
+private class WindowsProgramWriter(private val db: Connection, private val playlistId: Long) : ProgramWriter {
     private val stmt: PreparedStatement
-    var count = 0
+    override var count = 0
         private set
 
     init {
@@ -273,14 +273,14 @@ internal class ProgramWriter(private val db: Connection, private val playlistId:
         stmt = db.prepareStatement("INSERT INTO programs VALUES (?,?,?,?,?,?)")
     }
 
-    fun add(epgId: String, start: Long, stop: Long, title: String, description: String?) {
+    override fun add(epgId: String, start: Long, stop: Long, title: String, description: String?) {
         stmt.bind(arrayOf<Any?>(playlistId, epgId, start, stop, title, description))
         stmt.addBatch()
         count++
         if (count % 5000 == 0) stmt.executeBatch()
     }
 
-    fun finish() {
+    override fun finish() {
         try {
             stmt.executeBatch()
             db.commit()
@@ -289,7 +289,7 @@ internal class ProgramWriter(private val db: Connection, private val playlistId:
         }
     }
 
-    fun abort() {
+    override fun abort() {
         runCatching { db.rollback() }
         close()
     }
@@ -312,11 +312,3 @@ private fun PreparedStatement.bind(args: Array<out Any?>) {
         }
     }
 }
-
-/** LIKE patterns for user text (with ESCAPE '!'): %, _ and ! match themselves. */
-private fun String.likeEscaped() = replace("!", "!!").replace("%", "!%").replace("_", "!_")
-private fun String.containsPattern() = "%${likeEscaped()}%"
-private fun String.startsWithPattern() = "${likeEscaped()}%"
-
-internal fun String.normalizedName(): String =
-    lowercase().replace(Regex("""\b(hd|fhd|uhd|4k|sd)\b"""), "").replace(Regex("[^a-z0-9]"), "")

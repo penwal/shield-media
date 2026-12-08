@@ -28,6 +28,7 @@ kotlin {
             implementation(libs.datastore.preferences.core)
             implementation(libs.coil.compose)
             implementation(libs.coil.network.okhttp)
+            implementation(project(":shared"))
             implementation(libs.okhttp)
             implementation(libs.kotlinx.serialization.json)
             implementation(libs.sqlite.jdbc)
@@ -53,7 +54,7 @@ compose.desktop {
         nativeDistributions {
             targetFormats(TargetFormat.Msi, TargetFormat.Exe)
             packageName = "Plex Reforged"
-            packageVersion = "1.5.11"
+            packageVersion = "1.5.12"
             description = "Plex and live TV for Windows"
             vendor = "Logan"
             // libmpv (the video engine) ships next to the app; see native/README.

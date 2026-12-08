@@ -1,7 +1,6 @@
 package com.logan.shieldmedia.iptv
 
-import com.logan.shieldmedia.platform.Log
-import com.logan.shieldmedia.platform.SimplePrefs
+import org.xmlpull.v1.XmlPullParser
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -16,7 +15,7 @@ import java.io.InputStream
 import java.util.concurrent.TimeUnit
 
 private const val CHANNEL_REFRESH_MS = 12 * 60 * 60_000L
-private const val EPG_REFRESH_MS = 6 * 60 * 60_000L
+private const val EPG_REFRESH_MS = 8 * 60 * 60_000L
 private const val EPG_DAYS_BACK = 1L
 private const val EPG_DAYS_AHEAD = 7L
 private const val DAY_MS = 24 * 60 * 60_000L
@@ -24,7 +23,7 @@ const val DEFAULT_USER_AGENT = "ShieldMedia/0.1 (Android TV)"
 private val TWENTY_FOUR_SEVEN = Regex("""\b24\s*[/x-]\s*7\b""", RegexOption.IGNORE_CASE)
 private val XTREAM_LIVE_URL = Regex("""^(.*)/live/([^/]+)/([^/]+)/(\d+)\.\w+$""")
 
-internal class IptvHttp(client: OkHttpClient) {
+internal class IptvHttp(client: OkHttpClient, val logWarning: (tag: String, message: String, error: Throwable?) -> Unit) {
     // Panels and big guide files can be slow; give them room.
     private val client = client.newBuilder().readTimeout(60, TimeUnit.SECONDS).build()
 
@@ -54,11 +53,17 @@ internal class IptvHttp(client: OkHttpClient) {
 /**
  * Owns every IPTV source: adding/removing playlists, syncing channels and the guide, and the
  * queries the Live TV screens run. One sync at a time; screens observe [dataVersion] to reload.
+ * Each app gives it its own [store] (database), [prefs], XML reader and log: see the TV app's
+ * and the Windows app's IptvRepository(...) functions.
  */
-class IptvRepository(okHttp: OkHttpClient) {
-    private val store = IptvStore()
-    internal val http = IptvHttp(okHttp)
-    private val prefs = SimplePrefs("iptv")
+class IptvRepository(
+    okHttp: OkHttpClient,
+    private val store: IptvStore,
+    private val prefs: KeyValuePrefs,
+    private val newXmlParser: () -> XmlPullParser,
+    private val logWarning: (tag: String, message: String, error: Throwable?) -> Unit = { _, _, _ -> },
+) {
+    internal val http = IptvHttp(okHttp, logWarning)
     private val syncLock = Mutex()
 
     private val _playlists = MutableStateFlow<List<Playlist>>(emptyList())
@@ -136,7 +141,7 @@ class IptvRepository(okHttp: OkHttpClient) {
                     if (force || now - playlist.lastEpgSync > EPG_REFRESH_MS) {
                         _sync.value = SyncState.Running(playlist.name, "Loading TV guide")
                         guideError = runCatching { importGuide(id, playlist.userAgent, epgSource) }
-                            .onFailure { Log.w("IptvRepository", "Guide import failed", it) }
+                            .onFailure { logWarning("IptvRepository", "Guide import failed", it) }
                             .onSuccess {
                                 store.markSynced(id, epg = true)
                                 _dataVersion.value++
@@ -147,7 +152,7 @@ class IptvRepository(okHttp: OkHttpClient) {
                 load()
                 _sync.value = guideError?.let { SyncState.Failed(playlist.name, "TV guide: ${it.message}") } ?: SyncState.Idle
             }.onFailure {
-                Log.w("IptvRepository", "Sync failed for ${playlist.name}", it)
+                logWarning("IptvRepository", "Sync failed for ${playlist.name}", it)
                 _sync.value = SyncState.Failed(playlist.name, it.message ?: "Sync failed")
             }
         }
@@ -197,6 +202,7 @@ class IptvRepository(okHttp: OkHttpClient) {
                         onProgram = { channel, start, stop, title, desc ->
                             if (channel in wanted && stop > from && start < to) writer.add(channel, start, stop, title, desc)
                         },
+                        newParser = newXmlParser,
                     )
                 }
             }
@@ -217,7 +223,7 @@ class IptvRepository(okHttp: OkHttpClient) {
             parse()
         } catch (e: Exception) {
             if (writer.count == 0) throw e
-            Log.w("IptvRepository", "Guide ended early; kept ${writer.count} programmes", e)
+            logWarning("IptvRepository", "Guide ended early; kept ${writer.count} programmes", e)
         }
     }
 

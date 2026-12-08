@@ -23,6 +23,7 @@ rootProject.name = "PlexReforged"
 include(":app")
 include(":core:designsystem")
 include(":core:player")
+include(":shared")
 include(":plex:data")
 include(":plex:ui")
 include(":iptv:data")

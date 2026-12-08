@@ -134,6 +134,7 @@ private fun Guide(vm: GuideViewModel, channels: List<Channel>, onPlay: LivePlayH
     var gridFocused by remember { mutableStateOf(false) }
     var groupPanel by remember { mutableStateOf(false) }
     var programMenu by remember { mutableStateOf(false) }
+    var searchOpen by remember { mutableStateOf(false) }
     var pinPrompt by remember { mutableStateOf<PinPrompt?>(null) }
     var pinError by remember { mutableStateOf<String?>(null) }
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
@@ -152,9 +153,9 @@ private fun Guide(vm: GuideViewModel, channels: List<Channel>, onPlay: LivePlayH
         withFrameNanos { }
         runCatching { gridFocus.requestFocus() }
     }
-    // Side panels open over the window's corner, and video would show through them.
-    LaunchedEffect(groupPanel, programMenu, pinPrompt) {
-        LiveSession.slotHidden = groupPanel || programMenu || pinPrompt != null
+    // Side panels and search open over the window's corner, and video would show through them.
+    LaunchedEffect(groupPanel, programMenu, pinPrompt, searchOpen) {
+        LiveSession.slotHidden = groupPanel || programMenu || pinPrompt != null || searchOpen
     }
     // Clock tick for the now-line and "live" states.
     LaunchedEffect(Unit) {
@@ -173,12 +174,12 @@ private fun Guide(vm: GuideViewModel, channels: List<Channel>, onPlay: LivePlayH
 
     // With live TV in the guide's window, OK on another channel plays it there; OK on the channel
     // that's playing goes full screen. Otherwise OK goes straight to full screen.
-    fun watchLive(ch: Channel, fullScreen: Boolean = false) {
+    fun watchLive(ch: Channel, filter: ChannelFilter = vm.filter, fullScreen: Boolean = false) {
         val inWindow = LiveSession.request != null && LiveSession.minimized
         when {
-            inWindow && !fullScreen && LiveSession.playing?.id != ch.id -> LiveSession.change(ch.playlistId, vm.filter, ch.id)
-            inWindow -> LiveSession.open(ch.playlistId, vm.filter, ch.id)
-            else -> onPlay(ch, vm.filter)
+            inWindow && !fullScreen && LiveSession.playing?.id != ch.id -> LiveSession.change(ch.playlistId, filter, ch.id)
+            inWindow -> LiveSession.open(ch.playlistId, filter, ch.id)
+            else -> onPlay(ch, filter)
         }
     }
 
@@ -187,7 +188,24 @@ private fun Guide(vm: GuideViewModel, channels: List<Channel>, onPlay: LivePlayH
         onPlayArchive(uri, title)
     }
 
-    Box(Modifier.fillMaxSize()) {
+    fun closeSearch() {
+        searchOpen = false
+        vm.clearSearch()
+    }
+
+    Box(
+        Modifier.fillMaxSize().onPreviewKeyEvent { event ->
+            // The remote's search button searches, from anywhere in the guide.
+            if (event.type == KeyEventType.KeyDown && event.key == Key.Search && pinPrompt == null && !searchOpen) {
+                groupPanel = false
+                programMenu = false
+                searchOpen = true
+                true
+            } else {
+                false
+            }
+        },
+    ) {
         Column(Modifier.fillMaxSize()) {
             GuideHeader(vm, now, gridFocused)
             Row(
@@ -203,6 +221,13 @@ private fun Guide(vm: GuideViewModel, channels: List<Channel>, onPlay: LivePlayH
                 }
                 Spacer(Modifier.width(16.dp))
                 TimeRuler(vm.windowStart, Modifier.weight(1f))
+                Spacer(Modifier.width(12.dp))
+                ShieldChip(selected = false, onClick = { searchOpen = true }) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        ShieldIcon(ShieldIcons.Search, contentDescription = null, size = 16.dp)
+                        Text("Search")
+                    }
+                }
             }
             BoxWithConstraints(
                 Modifier
@@ -389,14 +414,30 @@ private fun Guide(vm: GuideViewModel, channels: List<Channel>, onPlay: LivePlayH
             }
         }
 
+        if (searchOpen) {
+            LiveSearch(
+                vm = vm,
+                now = now,
+                onPlay = { ch, filter ->
+                    closeSearch()
+                    watchLive(ch, filter, fullScreen = true)
+                },
+                onPlayArchive = { uri, title ->
+                    closeSearch()
+                    watchArchive(uri, title)
+                },
+            )
+            androidx.activity.compose.BackHandler { closeSearch() }
+        }
+
         if (groupPanel && pinPrompt == null) {
             androidx.activity.compose.BackHandler { groupPanel = false }
         }
         if (programMenu) {
             androidx.activity.compose.BackHandler { programMenu = false }
         }
-        LaunchedEffect(groupPanel, programMenu, pinPrompt) {
-            if (!groupPanel && !programMenu && pinPrompt == null) {
+        LaunchedEffect(groupPanel, programMenu, pinPrompt, searchOpen) {
+            if (!groupPanel && !programMenu && pinPrompt == null && !searchOpen) {
                 // Wait out the panel's exit animation; while it is still composed it holds focus,
                 // and a request made earlier is lost when it leaves (focus would drop to the menu).
                 delay(Motion.EXIT_MS + 120L)

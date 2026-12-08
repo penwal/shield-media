@@ -1,13 +1,11 @@
 package com.logan.shieldmedia.plex
 
 import androidx.datastore.preferences.core.floatPreferencesKey
-import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
-import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -19,8 +17,6 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import java.util.UUID
 import java.util.concurrent.TimeUnit
-
-private val Context.plexStore: DataStore<Preferences> by preferencesDataStore(name = "plex")
 
 sealed interface PlexState {
     data object Loading : PlexState
@@ -34,9 +30,18 @@ sealed interface PlexState {
  * Owns the Plex sign-in and which server we talk to. Everything else asks this for the
  * [ActiveServer]; nothing else stores tokens.
  */
-class PlexSession(context: Context, okHttp: OkHttpClient) {
+/**
+ * Plex sign-in, profiles and the chosen server. Each app makes it with its own [store] (where
+ * the sign-in is kept), [device] (how it shows up in Plex) and [logWarning]; see the TV app's
+ * and the Windows app's PlexSession(...) functions.
+ */
+class PlexSession(
+    private val store: DataStore<Preferences>,
+    okHttp: OkHttpClient,
+    private val device: PlexDevice,
+    private val logWarning: (tag: String, message: String, error: Throwable) -> Unit = { _, _, _ -> },
+) {
 
-    private val store = context.applicationContext.plexStore
     internal val http = PlexHttp(okHttp)
     private val probeClient = okHttp.newBuilder()
         .callTimeout(4, TimeUnit.SECONDS)
@@ -91,7 +96,7 @@ class PlexSession(context: Context, okHttp: OkHttpClient) {
         val clientId = prefs[Keys.ClientId] ?: UUID.randomUUID().toString().also { id ->
             store.edit { it[Keys.ClientId] = id }
         }
-        clientInfo = PlexClientInfo(clientId)
+        clientInfo = PlexClientInfo(clientId, device)
 
         if (prefs[Keys.AuthToken] == null) {
             _state.value = PlexState.SignedOut
@@ -178,7 +183,7 @@ class PlexSession(context: Context, okHttp: OkHttpClient) {
                 .mapNotNull { it.user }
                 .filter { it.id.isNotBlank() }
                 .map { PlexFriend(uuid = it.id, title = it.displayName?.takeIf(String::isNotBlank), username = it.username?.takeIf(String::isNotBlank), thumb = it.avatar) }
-        }.onFailure { android.util.Log.w("PlexSession", "Couldn't load Plex friends", it) }
+        }.onFailure { logWarning("PlexSession", "Couldn't load Plex friends", it) }
             .getOrDefault(emptyList())
     }
 
@@ -216,7 +221,7 @@ class PlexSession(context: Context, okHttp: OkHttpClient) {
             if (e.isUnauthorized) signOut() else _state.value = PlexState.Error("Couldn't reach plex.tv (${e.message})")
             return
         } catch (e: Exception) {
-            _state.value = PlexState.Error("Couldn't reach plex.tv. Check the Shield's internet connection.")
+            _state.value = PlexState.Error("Couldn't reach plex.tv. Check ${device.possessive} internet connection.")
             return
         }
 

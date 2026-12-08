@@ -146,7 +146,7 @@ internal class PlexPlaybackSession(
         }
         preferAudioLanguage()
         Log.i("PlexPlayback", "Converting ${item.ratingKey} at ${quality.label} from ${positionMs}ms")
-        return env.library.transcodeUrl(env.server, item, positionMs, sessionId, quality)
+        return env.library.transcodeUrl(env.server, item, positionMs, sessionId, quality.maxBitrateKbps, quality.width, quality.height)
     }
 }
 

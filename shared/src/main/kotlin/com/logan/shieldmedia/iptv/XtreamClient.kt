@@ -83,7 +83,7 @@ internal class XtreamClient(private val http: IptvHttp, private val playlist: Pl
         repairTruncated(body)?.let { repaired ->
             runCatching { return Json.parseToJsonElement(repaired) }
         }
-        com.logan.shieldmedia.platform.Log.w("XtreamClient", "Unparseable response (${body.length} chars): ${body.take(200)}")
+        http.logWarning("XtreamClient", "Unparseable response (${body.length} chars): ${body.take(200)}", null)
         throw IptvException("The server sent an unexpected response.")
     }
 
