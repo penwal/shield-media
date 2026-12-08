@@ -4,6 +4,7 @@ import com.logan.shieldmedia.platform.AppDirs
 import com.logan.shieldmedia.platform.Log
 import com.logan.shieldmedia.player.mpv.MpvOutput
 import com.logan.shieldmedia.player.mpv.MpvPlayer
+import com.logan.shieldmedia.player.mpv.MpvStreamSource
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -48,9 +49,11 @@ object Commercials {
 /**
  * Feeds what a live channel sounds like to the [CommercialDetector], without a second connection
  * to the provider (most allow only one): [player] records the stream it's already receiving to a
- * temporary file (mpv's stream-record), and a second, silent mpv decodes that growing file
- * (appending://) to 16 kHz mono samples. Every few minutes the recording moves on to a new file,
- * so the files stay small; each part is deleted once heard.
+ * temporary file (mpv's stream-record), and a second, silent mpv decodes that growing file to
+ * 16 kHz mono samples. It reads the file through [RecordingTail], which waits for more: providers
+ * send in bursts several seconds apart, and mpv's own appending:// gave up after two seconds
+ * without new data, so the decoder kept ending and starting over. Every few minutes the
+ * recording moves on to a new file, so the files stay small; each part is deleted once heard.
  *
  * The player reads a few seconds ahead of what it shows, so commercials are usually found just
  * before they're on screen. [breakAt] answers in the player's own time.
@@ -71,6 +74,8 @@ class LiveAudioTap(
         @Volatile var decoder: MpvPlayer? = null
         /** Its decoder has finished: the recording stopped growing. */
         @Volatile var done = false
+        /** The recording has moved on to the next part: once read to its end, this one is over. */
+        @Volatile var closed = false
         /** Player time (seconds) at the start of this part's audio; infinite until measured. */
         @Volatile var offset = Double.POSITIVE_INFINITY
         /** Where this part starts on the detector's clock; -1 until it's being heard. */
@@ -92,6 +97,7 @@ class LiveAudioTap(
         stopped = true
         scope.cancel()
         player.setProperty("stream-record", "")
+        (parts + queue).forEach { it.closed = true }
         val readerThread = reader
         readerThread?.interrupt()
         Thread({
@@ -124,15 +130,19 @@ class LiveAudioTap(
 
     private suspend fun recordLoop() {
         var n = 0
+        var previous: Part? = null
         while (scope.isActive) {
             n++
             val part = Part(File(Commercials.audioDir, "$tapId-$n.ts"), File(Commercials.audioDir, "$tapId-$n.pcm"))
             player.setProperty("stream-record", part.rec.absolutePath)
+            previous?.closed = true
+            previous = part
             // Something to decode first (none comes while paused, or if the stream stalls).
             val began = System.currentTimeMillis()
             while (part.rec.length() < MIN_RECORDING_BYTES && System.currentTimeMillis() - began < 30_000) delay(250)
             if (part.rec.length() < MIN_RECORDING_BYTES) {
                 player.setProperty("stream-record", "")
+                previous = null
                 part.rec.delete()
                 delay(5_000)
                 continue
@@ -140,10 +150,12 @@ class LiveAudioTap(
             val decoder = MpvPlayer(decoderOptions(part.pcm), MpvOutput.Audio)
             part.decoder = decoder
             scope.launch {
-                decoder.ended.first()
+                val end = decoder.ended.first()
                 part.done = true
+                if (end is com.logan.shieldmedia.player.mpv.MpvEnd.Failed) Log.w(TAG, "Couldn't decode part $n: ${end.message}")
             }
-            decoder.load("appending://" + part.rec.absolutePath)
+            decoder.addStreamProtocol(TAIL_PROTOCOL) { RecordingTail(part) }
+            decoder.load("$TAIL_PROTOCOL://$tapId-$n")
             parts.add(part)
             queue.put(part)
             while (parts.size > KEEP_PARTS) parts.firstOrNull { it.done && it.decoder == null }?.let(parts::remove) ?: break
@@ -224,6 +236,42 @@ class LiveAudioTap(
         }
     }
 
+    /**
+     * The recording as it grows. A read with nothing new waits for the next burst; the part ends
+     * once the recording has moved on (or stopped) and everything written has been read, or if
+     * nothing at all comes for [STALL_MS] (paused, or the stream died).
+     */
+    private inner class RecordingTail(private val part: Part) : MpvStreamSource {
+        private val file = RandomAccessFile(part.rec, "r")
+        @Volatile private var cancelled = false
+
+        override fun read(buf: ByteArray, max: Int): Int {
+            var lastData = System.currentTimeMillis()
+            while (!cancelled && !stopped) {
+                val n = file.read(buf, 0, max)
+                if (n > 0) return n
+                val now = System.currentTimeMillis()
+                // mpv may still be writing the last of it just after moving on: a moment's grace.
+                if (part.closed && now - lastData > CLOSE_GRACE_MS && file.filePointer >= part.rec.length()) return 0
+                if (now - lastData > STALL_MS) {
+                    Log.i(TAG, "Nothing new to hear for ${STALL_MS / 1000}s; listening again when it plays")
+                    return 0
+                }
+                Thread.sleep(40)
+            }
+            return 0
+        }
+
+        override fun cancel() {
+            cancelled = true
+        }
+
+        override fun close() {
+            cancelled = true
+            runCatching { file.close() }
+        }
+    }
+
     private fun discard(part: Part) {
         part.decoder?.let {
             part.decoder = null
@@ -247,6 +295,8 @@ class LiveAudioTap(
         "mute" to "no",
         "sid" to "no",
         "cache" to "no",
+        // The recording is MPEG-TS; there's no file name to tell from, and it can't be rewound to probe.
+        "demuxer-lavf-format" to "mpegts",
         "demuxer-readahead-secs" to "1",
     )
 
@@ -257,6 +307,9 @@ class LiveAudioTap(
         const val KEEP_PARTS = 4
         const val MIN_RECORDING_BYTES = 128 * 1024L
         const val BRIDGE_S = 2.5
+        const val TAIL_PROTOCOL = "livetail"
+        const val STALL_MS = 30_000L
+        const val CLOSE_GRACE_MS = 1_000L
         const val SAVE_EVERY_MS = 2 * 60_000L
     }
 }

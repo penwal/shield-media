@@ -225,6 +225,49 @@ class MpvPlayer(
         }
     }
 
+    /** Keeps the callbacks mpv holds from being garbage collected. */
+    private val streamCallbacks = ArrayList<Any>()
+    private val openStreams = java.util.concurrent.ConcurrentHashMap<Long, Pair<MpvStreamSource, ByteArray>>()
+    private val nextStream = java.util.concurrent.atomic.AtomicLong(1)
+
+    /**
+     * Lets this player open "[protocol]://..." URLs whose bytes come from [open] (called with the
+     * whole URL; null if it can't be opened). Reads may block until more data comes, unlike
+     * mpv's appending://, which gives up on a file that hasn't grown for a couple of seconds.
+     * The stream isn't seekable. Register before [load].
+     */
+    fun addStreamProtocol(protocol: String, open: (String) -> MpvStreamSource?) {
+        val read = Libmpv.StreamRead { cookie, buf, nbytes ->
+            val (source, chunk) = openStreams[Pointer.nativeValue(cookie)] ?: return@StreamRead -1L
+            val n = runCatching { source.read(chunk, minOf(nbytes, chunk.size.toLong()).toInt()) }.getOrDefault(-1)
+            if (n > 0) buf.write(0, chunk, 0, n)
+            n.toLong()
+        }
+        val close = Libmpv.StreamCookie { cookie ->
+            openStreams.remove(Pointer.nativeValue(cookie))?.first?.let { runCatching { it.close() } }
+        }
+        val cancel = Libmpv.StreamCookie { cookie ->
+            openStreams[Pointer.nativeValue(cookie)]?.first?.let { runCatching { it.cancel() } }
+        }
+        // cancel_fn arrived in client API 1.106; older builds' info struct ends before it.
+        val withCancel = runCatching { lib.mpv_client_api_version() >= ((1L shl 16) or 106L) }.getOrDefault(false)
+        val opener = Libmpv.StreamOpen { _, uri, info ->
+            val source = runCatching { open(uri.orEmpty()) }.getOrNull() ?: return@StreamOpen Libmpv.ERROR_LOADING_FAILED
+            val id = nextStream.getAndIncrement()
+            openStreams[id] = source to ByteArray(64 * 1024)
+            // mpv_stream_cb_info: cookie, read_fn, seek_fn, size_fn, close_fn, cancel_fn.
+            info.setPointer(0, Pointer(id))
+            info.setPointer(8, com.sun.jna.CallbackReference.getFunctionPointer(read))
+            info.setPointer(16, null)
+            info.setPointer(24, null)
+            info.setPointer(32, com.sun.jna.CallbackReference.getFunctionPointer(close))
+            if (withCancel) info.setPointer(40, com.sun.jna.CallbackReference.getFunctionPointer(cancel))
+            0
+        }
+        synchronized(streamCallbacks) { streamCallbacks.addAll(listOf(read, close, cancel, opener)) }
+        withMpv { lib.mpv_stream_cb_add_ro(it, protocol, null, opener) }
+    }
+
     /** Opens [url], starting at [startMs]. [headers] go with every HTTP request. */
     fun load(url: String, startMs: Long = 0, headers: Map<String, String> = emptyMap(), startPaused: Boolean = false) {
         lastSource = Source(url, headers, startPaused)
@@ -419,4 +462,15 @@ class MpvPlayer(
             )
         }
     }
+}
+
+/** Bytes for a protocol added with [MpvPlayer.addStreamProtocol]. Called from mpv's own threads. */
+interface MpvStreamSource {
+    /** Up to [max] bytes into [buf]: how many, 0 at the end, -1 on error. May wait for data. */
+    fun read(buf: ByteArray, max: Int): Int
+
+    /** mpv is closing the stream: a [read] that's waiting should return now. */
+    fun cancel()
+
+    fun close()
 }

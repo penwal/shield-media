@@ -41,6 +41,25 @@ internal interface Libmpv : Library {
         fun invoke(ctx: Pointer?)
     }
 
+    // mpv/stream_cb.h: a protocol whose bytes come from the app (see MpvPlayer.addStreamProtocol).
+    fun mpv_client_api_version(): Long
+    fun mpv_stream_cb_add_ro(ctx: Pointer, protocol: String, userData: Pointer?, open: StreamOpen): Int
+
+    /** Fills in the mpv_stream_cb_info at [info]; 0 on success. */
+    fun interface StreamOpen : Callback {
+        fun invoke(userData: Pointer?, uri: String?, info: Pointer): Int
+    }
+
+    /** Up to [nbytes] into [buf]: the count, 0 at the end, -1 on error. */
+    fun interface StreamRead : Callback {
+        fun invoke(cookie: Pointer?, buf: Pointer, nbytes: Long): Long
+    }
+
+    /** close_fn and cancel_fn. */
+    fun interface StreamCookie : Callback {
+        fun invoke(cookie: Pointer?)
+    }
+
     companion object {
         const val FORMAT_NONE = 0
         const val FORMAT_STRING = 1
@@ -69,6 +88,8 @@ internal interface Libmpv : Library {
         const val END_STOP = 2
         const val END_QUIT = 3
         const val END_ERROR = 4
+
+        const val ERROR_LOADING_FAILED = -13
 
         val instance: Libmpv by lazy { load() }
 
