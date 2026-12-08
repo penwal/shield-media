@@ -122,14 +122,19 @@ fun AppNavigation(container: AppContainer) {
     val back = LocalBackDispatcher.current
     // Welcome screen on a fresh start, over the app as it loads underneath.
     var welcomed by rememberSaveable { mutableStateOf(false) }
+    // "Who's watching?" at start-up shows instead; after the pick the welcome screen is back
+    // (greeting that profile) until its Home has loaded. welcomeSince: when it was picked.
+    var pickingProfile by remember { mutableStateOf(false) }
+    var welcomeSince by remember { mutableStateOf<Long?>(null) }
+    val inApp = welcomed || pickingProfile
     // Full-screen routes go back to where they came from (screens with their own Back win over this).
-    BackHandler(enabled = welcomed) { if (rootNav.previousBackStackEntry != null) rootNav.popBackStack() }
+    BackHandler(enabled = inApp) { if (rootNav.previousBackStackEntry != null) rootNav.popBackStack() }
     // Keys wait until the welcome screen is gone, so nothing moves behind it.
     Box(
         Modifier
             .fillMaxSize()
             .background(ShieldColors.Background)
-            .onPreviewKeyEvent { !welcomed }
+            .onPreviewKeyEvent { !inApp }
             // The mouse's back button works everywhere, like in a browser.
             .onPointerEvent(PointerEventType.Press) { e -> if (e.buttons.isBackPressed) back.dispatch() }
             .onPointerEvent(PointerEventType.Move) { com.logan.shieldmedia.designsystem.InputMode.keyboard = false },
@@ -139,15 +144,26 @@ fun AppNavigation(container: AppContainer) {
             onWatch = { r -> rootNav.navigate("live?playlist=${r.playlistId}&filter=all&channel=${r.channelId}") },
         ) {
             CompositionLocalProvider(LocalWatchTogether provides container.together) {
-                RootGraph(container, rootNav)
+                RootGraph(
+                    container,
+                    rootNav,
+                    onStartupPick = { pickingProfile = true },
+                    onProfilePicked = {
+                        if (pickingProfile) {
+                            welcomeSince = System.nanoTime()
+                            welcomed = false
+                            pickingProfile = false
+                        }
+                    },
+                )
             }
         }
         AnimatedVisibility(
-            visible = !welcomed,
+            visible = !inApp,
             enter = EnterTransition.None,
             exit = fadeOut(tween(700)),
         ) {
-            WelcomeScreen(container, onDone = { welcomed = true })
+            WelcomeScreen(container, since = welcomeSince, onDone = { welcomed = true })
         }
         // A newer version on GitHub is offered once the welcome screen is gone (installed app only).
         val update by produceState<com.logan.shieldmedia.update.AppRelease?>(null) { value = container.updater.check() }
@@ -160,16 +176,21 @@ fun AppNavigation(container: AppContainer) {
 }
 
 @Composable
-private fun RootGraph(container: AppContainer, rootNav: NavHostController) {
+private fun RootGraph(
+    container: AppContainer,
+    rootNav: NavHostController,
+    onStartupPick: () -> Unit,
+    onProfilePicked: () -> Unit,
+) {
     // An account with more than one Home profile asks who's watching, every time the app starts.
     androidx.compose.runtime.LaunchedEffect(container.plexSession) {
         container.plexSession.state.first { it is com.logan.shieldmedia.plex.PlexState.Ready || it is com.logan.shieldmedia.plex.PlexState.SignedOut }
         if (container.plexSession.state.value is com.logan.shieldmedia.plex.PlexState.Ready &&
             runCatching { container.plexSession.homeUsers() }.getOrDefault(emptyList()).size > 1
         ) {
+            // The welcome screen steps aside for "Who's watching?", and comes back once one is picked.
+            onStartupPick()
             rootNav.navigate(PLEX_PROFILES_ROUTE)
-            // The welcome screen steps aside for "Who's watching?": Home loads after a profile is picked.
-            com.logan.shieldmedia.plex.ui.HomeStartup.loaded.value = true
         }
     }
     // Watching together as a guest: what the host picks opens here by itself. (A Plex player that's
@@ -355,7 +376,10 @@ private fun RootGraph(container: AppContainer, rootNav: NavHostController) {
             }
         }
         composable(PLEX_PROFILES_ROUTE) {
-            PlexProfilesScreen(container.plexSession, onDone = { rootNav.popBackStack() })
+            PlexProfilesScreen(container.plexSession, onDone = {
+                onProfilePicked()
+                rootNav.popBackStack()
+            })
         }
         composable(PLEX_SIGN_IN_ROUTE) {
             PlexSignInScreen(

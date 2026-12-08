@@ -31,6 +31,10 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.FullscreenExit
+import androidx.compose.material.icons.filled.Forward30
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Replay10
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -116,6 +120,8 @@ private enum class LiveOverlay { None, Channels, Options }
  * list · right-click for audio and subtitles · double-click for full screen.
  * Keyboard: ↑/↓ or Page Up/Down change channel · digits jump to a channel number · Backspace goes
  * to the last channel · F full screen · M mute · +/- or the wheel set the volume.
+ * Pause and rewind: Space pauses (the channel keeps recording) · ←/→ go back 10 s / ahead 30 s ·
+ * End goes back to live.
  */
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
@@ -137,6 +143,11 @@ fun LivePlayerScreen(
     val buffering by player.buffering.collectAsState()
     val loaded by player.loaded.collectAsState()
     val tracks by player.tracks.collectAsState()
+    val paused by player.paused.collectAsState()
+    val position by player.position.collectAsState()
+    val cacheEnd by player.buffered.collectAsState()
+    // Paused or rewound since tuning in (or going back to live): playing from the recording.
+    var timeshifted by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf<String?>(null) }
     var retries by remember { mutableIntStateOf(0) }
     var controlsUntil by remember { mutableLongStateOf(0L) }
@@ -161,12 +172,44 @@ fun LivePlayerScreen(
     fun openStream(url: String) {
         player.setProperty("stream-record", "")
         loadGeneration++
+        timeshifted = false
         player.load(url)
     }
 
     fun showControls() {
         controlsUntil = System.currentTimeMillis() + CONTROLS_MS
         controlsVisible = true
+    }
+
+    /** Back to the guide, where the channel carries on in the preview window (LivePreview). */
+    fun exitToGuide() {
+        LivePreview.item = channels.getOrNull(index)?.takeIf { failed == null }?.let { LivePreview.Item(it, filter, config.userAgent) }
+        onExit()
+    }
+
+    /** Back to live: the newest of the stream, with the usual start buffer. */
+    fun goLive() {
+        timeshifted = false
+        player.seekTo((cacheEnd - config.liveBufferMs).coerceAtLeast(0))
+        if (paused) player.play()
+        showControls()
+    }
+
+    /** Back or ahead in what's been recorded since tuning in; ahead as far as live. */
+    fun seekBy(deltaMs: Long) {
+        if (deltaMs > 0 && !timeshifted) return showControls()
+        val target = position + deltaMs
+        if (deltaMs > 0 && target >= cacheEnd - config.liveBufferMs - 1_000) return goLive()
+        val start = player.seekableStartMs()
+        player.seekTo(if (start != null) maxOf(target, start + 500) else target)
+        timeshifted = true
+        showControls()
+    }
+
+    fun togglePause() {
+        if (!paused) timeshifted = true
+        player.togglePause()
+        showControls()
     }
 
     /** Reopens the current channel's stream with a fresh connection, after [afterMs]. */
@@ -227,8 +270,9 @@ fun LivePlayerScreen(
     LaunchedEffect(audioDelayMs) { player.setProperty("audio-delay", (-audioDelayMs / 1000.0).toString()) }
     LaunchedEffect(volume) { player.setVolume(volume) }
 
-    LaunchedEffect(controlsUntil, overlay) {
-        if (overlay != LiveOverlay.None) return@LaunchedEffect
+    LaunchedEffect(controlsUntil, overlay, paused) {
+        // Paused: the controls stay up, showing how far behind live it is.
+        if (overlay != LiveOverlay.None || paused) return@LaunchedEffect
         delay((controlsUntil - System.currentTimeMillis()).coerceAtLeast(0))
         if (System.currentTimeMillis() >= controlsUntil) controlsVisible = false
     }
@@ -256,7 +300,7 @@ fun LivePlayerScreen(
     BackHandler {
         when {
             overlay != LiveOverlay.None -> overlay = LiveOverlay.None
-            else -> onExit()
+            else -> exitToGuide()
         }
     }
 
@@ -305,7 +349,12 @@ fun LivePlayerScreen(
             event.key == Key.PageDown || event.key == Key.ChannelDown -> tune(index - 1)
             event.key == Key.Backspace || event.key == Key.LastChannel -> if (lastIndex >= 0) tune(lastIndex)
             event.key == Key.Enter || event.key == Key.NumPadEnter -> overlay = LiveOverlay.Channels
-            event.key == Key.DirectionLeft || event.key == Key.DirectionRight -> showControls()
+            event.key == Key.Spacebar || event.key == Key.K || event.key == Key.MediaPlayPause -> togglePause()
+            event.key == Key.MediaPlay -> if (paused) togglePause() else showControls()
+            event.key == Key.MediaPause -> if (!paused) togglePause() else showControls()
+            event.key == Key.DirectionLeft || event.key == Key.J || event.key == Key.MediaRewind -> seekBy(-10_000)
+            event.key == Key.DirectionRight || event.key == Key.L || event.key == Key.MediaFastForward -> seekBy(30_000)
+            event.key == Key.MoveEnd -> if (timeshifted) goLive() else showControls()
             event.key == Key.I -> statsVisible = !statsVisible
             event.key == Key.F -> window.toggleFullscreen()
             event.key == Key.M -> { muted = !muted; showControls() }
@@ -394,7 +443,7 @@ fun LivePlayerScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    OsdVectorButton(Icons.AutoMirrored.Filled.ArrowBack, "Back to the guide", onExit)
+                    OsdVectorButton(Icons.AutoMirrored.Filled.ArrowBack, "Back to the guide", ::exitToGuide)
                     Text(filter.label, style = MaterialTheme.typography.titleMedium, color = Color.White)
                     Spacer(Modifier.weight(1f))
                     VolumeControl(volume, muted, onVolume = { volume = it; muted = false }, onToggleMute = { muted = !muted })
@@ -416,7 +465,19 @@ fun LivePlayerScreen(
                 exit = slideOutVertically(tween(160)) { it / 4 } + fadeOut(tween(150)),
                 modifier = Modifier.align(Alignment.BottomCenter),
             ) {
-                if (current != null) InfoBanner(current, onNow, upNext, now)
+                if (current != null) {
+                    InfoBanner(current, onNow, upNext, now) {
+                        TimeshiftBar(
+                            paused = paused,
+                            timeshifted = timeshifted,
+                            behindMs = (cacheEnd - position - config.liveBufferMs).coerceAtLeast(0),
+                            onPause = ::togglePause,
+                            onBack = { seekBy(-10_000) },
+                            onForward = { seekBy(30_000) },
+                            onLive = ::goLive,
+                        )
+                    }
+                }
             }
 
             if (numberEntry.isNotEmpty()) {
@@ -480,8 +541,57 @@ fun LivePlayerScreen(
     }
 }
 
+/**
+ * Pause and rewind: back 10 s, play/pause, ahead 30 s, and where playback is: LIVE, or how far
+ * behind live (with Go live).
+ */
 @Composable
-private fun InfoBanner(channel: Channel, onNow: Program?, upNext: Program?, now: Long) {
+private fun TimeshiftBar(
+    paused: Boolean,
+    timeshifted: Boolean,
+    behindMs: Long,
+    onPause: () -> Unit,
+    onBack: () -> Unit,
+    onForward: () -> Unit,
+    onLive: () -> Unit,
+) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        OsdVectorButton(Icons.Filled.Replay10, "Back 10 seconds (←)", onBack)
+        OsdVectorButton(if (paused) Icons.Filled.PlayArrow else Icons.Filled.Pause, if (paused) "Play (Space)" else "Pause (Space)", onPause)
+        OsdVectorButton(Icons.Filled.Forward30, "Ahead 30 seconds (→)", onForward)
+        Spacer(Modifier.width(12.dp))
+        if (!timeshifted) {
+            Box(Modifier.size(10.dp).background(Color(0xFFE53935), androidx.compose.foundation.shape.CircleShape))
+            Text("LIVE", style = MaterialTheme.typography.labelLarge, color = Color.White, modifier = Modifier.padding(start = 6.dp))
+        } else {
+            val behind = if (behindMs >= 5_000) "${formatBehind(behindMs)} behind live" else "Just behind live"
+            Text(
+                if (paused) "Paused  ·  $behind" else behind,
+                style = MaterialTheme.typography.labelLarge,
+                color = ShieldColors.OnSurfaceMuted,
+            )
+            Spacer(Modifier.width(12.dp))
+            Text(
+                "Go live",
+                style = MaterialTheme.typography.labelLarge,
+                color = Color.White,
+                modifier = Modifier
+                    .background(Color(0xFFE53935).copy(alpha = 0.85f), RoundedCornerShape(6.dp))
+                    .pointerHoverIcon(androidx.compose.ui.input.pointer.PointerIcon.Hand)
+                    .pointerInput(Unit) { detectTapGestures { onLive() } }
+                    .padding(horizontal = 12.dp, vertical = 5.dp),
+            )
+        }
+    }
+}
+
+private fun formatBehind(ms: Long): String {
+    val s = ms / 1000
+    return if (s >= 3600) "%d:%02d:%02d".format(s / 3600, s / 60 % 60, s % 60) else "%d:%02d".format(s / 60, s % 60)
+}
+
+@Composable
+private fun InfoBanner(channel: Channel, onNow: Program?, upNext: Program?, now: Long, extra: @Composable () -> Unit = {}) {
     Row(
         Modifier
             .fillMaxWidth()
@@ -523,6 +633,7 @@ private fun InfoBanner(channel: Channel, onNow: Program?, upNext: Program?, now:
                     overflow = TextOverflow.Ellipsis,
                 )
             }
+            extra()
         }
     }
 }

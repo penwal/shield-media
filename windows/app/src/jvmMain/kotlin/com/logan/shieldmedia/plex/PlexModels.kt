@@ -125,6 +125,8 @@ data class PlexItem(
     val grandparentTitle: String? = null,
     /** The show's Plex guid (episodes), e.g. "plex://show/5d9c...". */
     val grandparentGuid: String? = null,
+    /** The show's Plex guid (seasons). */
+    val parentGuid: String? = null,
     val parentRatingKey: String? = null,
     val grandparentRatingKey: String? = null,
     val index: Int? = null,
@@ -227,13 +229,20 @@ internal data class FriendUser(
     val avatar: String? = null,
 )
 
-/** A title in Plex's online metadata (metadata.provider.plex.tv): just what spots a major release. */
+/**
+ * A title in Plex's online metadata (metadata.provider.plex.tv): what spots a major release, and
+ * its scores (Rotten Tomatoes for TV shows too, which servers don't keep).
+ */
 @Serializable
 data class ProviderTitle(
     val guid: String? = null,
     val budget: Long? = null,
     val revenue: Long? = null,
     val imdbRatingCount: Long? = null,
+    val rating: Double? = null,
+    val ratingImage: String? = null,
+    val audienceRating: Double? = null,
+    val audienceRatingImage: String? = null,
 )
 
 @Serializable

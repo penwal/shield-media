@@ -113,6 +113,53 @@ class PlexLibrary(private val session: PlexSession) {
         return guids.filter { majorCache[it] ?: (it in unknown || !it.startsWith("plex://")) }.toSet()
     }
 
+    private val showScoreCache = ConcurrentHashMap<String, ProviderTitle>()
+
+    /**
+     * [items] with Rotten Tomatoes scores for TV, from Plex's online metadata: servers keep TV
+     * ratings from TMDB only, but the online catalog has the Tomatometer and audience score for
+     * shows, as for movies. Seasons and episodes get their show's. Items that already have
+     * Rotten Tomatoes scores, or that can't be looked up, stay as they are.
+     */
+    suspend fun withShowScores(items: List<PlexItem>): List<PlexItem> {
+        fun PlexItem.showGuid() = when (type) {
+            "show" -> guid
+            "season" -> parentGuid
+            "episode" -> grandparentGuid
+            else -> null
+        }?.takeIf { it.startsWith("plex://") }
+        val wanted = items.filter { !it.hasRottenTomatoes() }.mapNotNull { it.showGuid() }.distinct()
+        val token = session.accountToken()
+        if (token != null) {
+            wanted.filter { !showScoreCache.containsKey(it) }.chunked(20).forEach { chunk ->
+                runCatching {
+                    val ids = chunk.joinToString(",") { it.substringAfterLast('/') }
+                    val url = "https://metadata.provider.plex.tv/library/metadata/$ids".toHttpUrl()
+                    http.get(url, session.clientInfo, token, ProviderResponse.serializer()).container.metadata
+                }.onSuccess { found ->
+                    val byGuid = found.associateBy { it.guid }
+                    chunk.forEach { g -> showScoreCache[g] = byGuid[g] ?: ProviderTitle(guid = g) }
+                }
+            }
+        }
+        return items.map { item ->
+            if (item.hasRottenTomatoes()) return@map item
+            val show = item.showGuid()?.let(showScoreCache::get) ?: return@map item
+            val critics = show.rating?.takeIf { show.ratingImage.isRottenTomatoes() }
+            val audience = show.audienceRating?.takeIf { show.audienceRatingImage.isRottenTomatoes() }
+            if (critics == null && audience == null) return@map item
+            item.copy(
+                rating = critics,
+                ratingImage = show.ratingImage.takeIf { critics != null },
+                audienceRating = audience,
+                audienceRatingImage = show.audienceRatingImage.takeIf { audience != null },
+            )
+        }
+    }
+
+    private fun String?.isRottenTomatoes() = this?.startsWith("rottentomatoes://") == true
+    private fun PlexItem.hasRottenTomatoes() = ratingImage.isRottenTomatoes() || audienceRatingImage.isRottenTomatoes()
+
     private fun ProviderTitle.isMajorRelease() =
         (revenue ?: 0) >= 50_000_000 || (budget ?: 0) >= 40_000_000 || (imdbRatingCount ?: 0) >= 50_000
 
@@ -139,6 +186,8 @@ class PlexLibrary(private val session: PlexSession) {
     suspend fun item(server: ActiveServer, ratingKey: String): PlexItem? =
         server.container("/library/metadata/$ratingKey", "includeImages" to 1, "includeMarkers" to 1, "includeGuids" to 1)
             .metadata.firstOrNull()
+            // A show's or season's page shows its Rotten Tomatoes scores too (an episode keeps its own rating).
+            ?.let { found -> if (found.type == "show" || found.type == "season") withShowScores(listOf(found)).first() else found }
 
     /**
      * A background for the title other than the one Plex shows (Plex keeps several for most

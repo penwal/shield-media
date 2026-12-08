@@ -334,6 +334,28 @@ class MpvPlayer(
         }
     }
 
+    /**
+     * The earliest point (ms) the cache can go back to from where playback is now, for live
+     * streams (which can only be rewound within what's cached). Null when unknown.
+     */
+    fun seekableStartMs(): Long? {
+        val state = getProperty("demuxer-cache-state") ?: return null
+        return runCatching {
+            val ranges = kotlinx.serialization.json.Json.parseToJsonElement(state)
+                .let { it as kotlinx.serialization.json.JsonObject }["seekable-ranges"] as? kotlinx.serialization.json.JsonArray
+                ?: return null
+            val now = _position.value / 1000.0
+            val spans = ranges.mapNotNull { r ->
+                val o = r as? kotlinx.serialization.json.JsonObject ?: return@mapNotNull null
+                val start = (o["start"] as? kotlinx.serialization.json.JsonPrimitive)?.content?.toDoubleOrNull() ?: return@mapNotNull null
+                val end = (o["end"] as? kotlinx.serialization.json.JsonPrimitive)?.content?.toDoubleOrNull() ?: return@mapNotNull null
+                start to end
+            }
+            val span = spans.firstOrNull { (s, e) -> now in s..e } ?: spans.firstOrNull() ?: return null
+            (span.first * 1000).toLong()
+        }.getOrNull()
+    }
+
     /** Picks an audio track by mpv id. */
     fun selectAudio(id: Int) = setProperty("aid", id.toString())
 

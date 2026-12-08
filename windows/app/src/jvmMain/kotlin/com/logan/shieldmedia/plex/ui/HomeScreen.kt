@@ -82,6 +82,7 @@ class PlexHomeViewModel(
      * Premium (Blu-Ray) libraries keep to their own screen.
      */
     fun refresh() = viewModelScope.launch {
+        val startedAt = System.nanoTime()
         val result = runCatching {
             val sections = env.library.sections(env.server)
             suspend fun hubsOf(type: String) = sections
@@ -134,14 +135,22 @@ class PlexHomeViewModel(
                 if (majorOnly) majorOnly(seasonal) else seasonal,
             )
         }
-        result.onSuccess { hubs ->
+        result.map { hubs ->
+            // TV gets Rotten Tomatoes scores like movies (episodes show their show's). Never holds
+            // Home up for long: without them the TV rows keep their usual rating.
+            runCatching {
+                kotlinx.coroutines.withTimeoutOrNull(5_000) {
+                    hubs.map { h -> h.copy(items = env.library.withShowScores(h.items)) }
+                }
+            }.getOrNull() ?: hubs
+        }.onSuccess { hubs ->
             lastHubs[cacheKey] = hubs
             _hubs.value = Loadable.Ready(hubs)
             // Show something in the hero and backdrop before the user has moved at all.
             if (focusedItem == null) focusedItem = hubs.firstOrNull()?.items?.firstOrNull()
         }
             .onFailure { if (_hubs.value !is Loadable.Ready) _hubs.value = Loadable.Failed(it.message ?: "Unknown error") }
-        HomeStartup.loaded.value = true
+        HomeStartup.finished(startedAt)
     }
 }
 
@@ -150,8 +159,19 @@ class PlexHomeViewModel(
  * so the app opens on a full Home instead of placeholders.
  */
 object HomeStartup {
-    /** Home has finished loading at least once (its rows, or an error to show). */
-    val loaded = MutableStateFlow(false)
+    private val _lastLoad = MutableStateFlow<Long?>(null)
+
+    /** When (System.nanoTime) the newest finished Home load began; null until one has finished. */
+    val lastLoad: StateFlow<Long?> = _lastLoad
+
+    @Synchronized
+    internal fun finished(startedAt: Long) {
+        val last = _lastLoad.value
+        if (last == null || startedAt - last > 0) _lastLoad.value = startedAt
+    }
+
+    /** A Home load that began at or after [since] (any, if null) has finished: rows or an error. */
+    fun loadedSince(lastLoad: Long?, since: Long?) = lastLoad != null && (since == null || lastLoad - since >= 0)
 }
 
 private val lastHubs = java.util.concurrent.ConcurrentHashMap<String, List<PlexHub>>()

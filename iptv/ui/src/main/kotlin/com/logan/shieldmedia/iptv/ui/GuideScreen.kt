@@ -29,6 +29,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -96,6 +97,10 @@ fun LiveGuideScreen(
     val vm = viewModel(key = "guide") { GuideViewModel(repo) }
     val channels = vm.channels
 
+    // The preview carries on only straight after leaving full screen, and stops on leaving the guide.
+    LaunchedEffect(Unit) { LivePreview.item?.let { if (it.isStale()) LivePreview.item = null } }
+    DisposableEffect(Unit) { onDispose { LivePreview.item = null } }
+
     when {
         channels == null -> Column(Modifier.fillMaxSize().padding(top = 200.dp)) { SkeletonRow(landscape = true) }
         vm.playlistId == 0L -> MessageState(
@@ -128,6 +133,8 @@ private fun Guide(vm: GuideViewModel, channels: List<Channel>, onPlay: LivePlayH
 
     LaunchedEffect(Unit) {
         if (vm.windowStart + WINDOW_MS < System.currentTimeMillis()) vm.jumpToNow()
+        // Back from full screen: the guide opens on the channel that was playing.
+        LivePreview.item?.let { p -> channels.indexOfFirst { it.id == p.channel.id }.takeIf { it >= 0 }?.let { vm.moveRow(it - vm.focusedRow) } }
         withFrameNanos { }
         runCatching { gridFocus.requestFocus() }
     }
@@ -146,9 +153,26 @@ private fun Guide(vm: GuideViewModel, channels: List<Channel>, onPlay: LivePlayH
         vm.ensurePrograms((vm.focusedRow - 8)..(vm.focusedRow + 14))
     }
 
+    // With the preview window up, OK on another channel plays it there; OK on the channel that's
+    // in it goes full screen. Without one, OK goes straight to full screen.
+    fun watchLive(ch: Channel, fullScreen: Boolean = false) {
+        val preview = LivePreview.item
+        if (!fullScreen && preview != null && preview.channel.id != ch.id) {
+            LivePreview.item = preview.copy(channel = ch, filter = vm.filter)
+        } else {
+            LivePreview.item = null
+            onPlay(ch, vm.filter)
+        }
+    }
+
+    fun watchArchive(uri: String, title: String) {
+        LivePreview.item = null
+        onPlayArchive(uri, title)
+    }
+
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
-            GuideHeader(vm, now)
+            GuideHeader(vm, now, gridFocused)
             Row(
                 Modifier.fillMaxWidth().padding(start = Spacing.ScreenH, end = 24.dp, top = 4.dp, bottom = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -185,9 +209,9 @@ private fun Guide(vm: GuideViewModel, channels: List<Channel>, onPlay: LivePlayH
                                     val ch = vm.focusedChannel()
                                     val program = vm.focusedProgram()
                                     if (archive != null && ch != null && program != null) {
-                                        onPlayArchive(archive, "${ch.name}  ·  ${program.title}")
+                                        watchArchive(archive, "${ch.name}  ·  ${program.title}")
                                     } else {
-                                        ch?.let { onPlay(it, vm.filter) }
+                                        ch?.let { watchLive(it) }
                                     }
                                 }
                                 longPressHandled = false
@@ -281,13 +305,13 @@ private fun Guide(vm: GuideViewModel, channels: List<Channel>, onPlay: LivePlayH
                 if (ch != null) {
                     add(PanelRow.Option("Watch ${ch.name}", "Live", false) {
                         programMenu = false
-                        onPlay(ch, vm.filter)
+                        watchLive(ch, fullScreen = true)
                     })
                     val archive = vm.focusedCatchupUrl()
                     if (archive != null && program != null) {
                         add(PanelRow.Option("Watch from the start", program.title, false) {
                             programMenu = false
-                            onPlayArchive(archive, "${ch.name}  ·  ${program.title}")
+                            watchArchive(archive, "${ch.name}  ·  ${program.title}")
                         })
                     }
                     if (program != null && program.start > now) {
@@ -367,14 +391,18 @@ private fun Guide(vm: GuideViewModel, channels: List<Channel>, onPlay: LivePlayH
 
 /** The focused programme in detail, like the top of TiviMate's guide. */
 @Composable
-private fun GuideHeader(vm: GuideViewModel, now: Long) {
+private fun GuideHeader(vm: GuideViewModel, now: Long, gridFocused: Boolean) {
     val channel = vm.focusedChannel()
     val program = vm.focusedProgram()?.takeIf { it.title.isNotEmpty() }
     val context = LocalContext.current
     val timeFormat = remember { DateFormat.getTimeFormat(context) }
+    val preview = LivePreview.item
 
     Row(
-        Modifier.fillMaxWidth().height(150.dp).padding(start = Spacing.ScreenH, end = 32.dp, top = 28.dp),
+        Modifier
+            .fillMaxWidth()
+            .height(if (preview != null) 176.dp else 150.dp)
+            .padding(start = Spacing.ScreenH, end = 32.dp, top = if (preview != null) 20.dp else 28.dp),
     ) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(
@@ -432,6 +460,14 @@ private fun GuideHeader(vm: GuideViewModel, now: Long) {
             color = ShieldColors.OnSurface,
             modifier = Modifier.padding(start = 24.dp),
         )
+        if (preview != null) {
+            Spacer(Modifier.width(20.dp))
+            LivePreviewWindow(
+                item = preview,
+                hint = if (gridFocused && channel?.id == preview.channel.id) "OK for full screen" else null,
+                modifier = Modifier.height(148.dp),
+            )
+        }
     }
 }
 

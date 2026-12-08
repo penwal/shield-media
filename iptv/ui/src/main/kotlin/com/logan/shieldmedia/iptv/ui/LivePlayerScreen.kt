@@ -93,6 +93,7 @@ import com.logan.shieldmedia.player.OptionsPanel
 import com.logan.shieldmedia.player.PanelRow
 import com.logan.shieldmedia.player.PlaybackConfig
 import com.logan.shieldmedia.player.AudioTap
+import com.logan.shieldmedia.player.LiveTimeshift
 import com.logan.shieldmedia.player.PlayerFactory
 import com.logan.shieldmedia.player.audioOptions
 import com.logan.shieldmedia.player.selectTrack
@@ -117,6 +118,10 @@ private enum class LiveOverlay { None, Channels, Options }
  *
  * Remote: Up/Down or CH+/CH- change channel · OK opens the channel list · hold OK for audio and
  * subtitles · digits jump to a channel number · Left/Right show what's on.
+ *
+ * Pause and rewind: the channel is recorded as it plays ([LiveTimeshift]). Play/Pause pauses (the
+ * recording carries on) · Rewind / Fast forward, or Left/Right while the banner is up, go back
+ * 10 s / ahead 30 s · ahead past live goes back to live.
  */
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
@@ -134,6 +139,19 @@ fun LivePlayerScreen(
     // A copy of the audio, for commercial detection (CommercialBreaks.kt).
     val audioTap = remember { AudioTap() }
     val player = remember { PlayerFactory.create(context, config.copy(autoFrameRate = false), live = true, audioDelay = audioDelay, audioTap = audioTap) }
+    // The channel as it's recorded, for pause and rewind: up to 2 GB, or a third of the free space.
+    val timeshift = remember {
+        val dir = java.io.File(context.cacheDir, "timeshift")
+        LiveTimeshift(dir, config.userAgent, maxBytes = minOf(2L shl 30, context.cacheDir.usableSpace / 3))
+    }
+    // Where the player's current source starts in the recording, and where playback is now.
+    var openedAt by remember { mutableStateOf(LiveTimeshift.Point(0, 0)) }
+    var playingMs by remember { mutableLongStateOf(0L) }
+    var liveMs by remember { mutableLongStateOf(0L) }
+    var heardUpToMs by remember { mutableLongStateOf(0L) }
+    var paused by remember { mutableStateOf(false) }
+    // Paused or rewound since tuning in (or going back to live).
+    var timeshifted by remember { mutableStateOf(false) }
     var channels by remember { mutableStateOf<List<Channel>>(emptyList()) }
     var index by remember { mutableIntStateOf(-1) }
     var lastIndex by remember { mutableIntStateOf(-1) }
@@ -164,17 +182,34 @@ fun LivePlayerScreen(
         bannerVisible = true
     }
 
-    /** Reopens the current channel's stream with a fresh connection, after [afterMs]. */
+    /** Plays the recording from [point]. */
+    fun playFrom(point: LiveTimeshift.Point) {
+        openedAt = point
+        loadGeneration++
+        buffering = true
+        player.setMediaSource(timeshift.mediaSource(point))
+        player.prepare()
+        player.playWhenReady = true
+    }
+
+    /**
+     * After [afterMs]: carries on from where playback was, or, if the recording itself gave up,
+     * connects to the channel again (a new recording).
+     */
     fun reconnect(afterMs: Long) {
         val channel = channels.getOrNull(index) ?: return
         reconnectJob?.cancel()
         buffering = true
         reconnectJob = scope.launch {
             delay(afterMs)
-            loadGeneration++
-            player.setMediaItem(MediaItem.fromUri(channel.streamUrl))
-            player.prepare()
-            player.playWhenReady = true
+            if (timeshift.failed) {
+                timeshift.start(channel.streamUrl)
+                timeshifted = false
+                heardUpToMs = 0
+                playFrom(timeshift.startPoint())
+            } else {
+                playFrom(timeshift.pointAt(playingMs) ?: timeshift.startPoint())
+            }
         }
     }
 
@@ -198,11 +233,48 @@ fun LivePlayerScreen(
         retries = 0
         buffering = true
         val channel = channels[wrapped]
-        loadGeneration++
-        player.setMediaItem(MediaItem.fromUri(channel.streamUrl))
-        player.prepare()
-        player.playWhenReady = true
+        timeshift.start(channel.streamUrl)
+        timeshifted = false
+        heardUpToMs = 0
+        playingMs = 0
+        playFrom(timeshift.startPoint())
         showBanner()
+    }
+
+    /** Back to live: the newest of the recording, with the usual start buffer. */
+    fun goLive() {
+        timeshifted = false
+        playFrom(timeshift.pointBehindLive(config.liveBufferMs.toLong()) ?: timeshift.startPoint())
+        showBanner()
+    }
+
+    /** Back or ahead in what's been recorded since tuning in; ahead as far as live. */
+    fun seekBy(deltaMs: Long) {
+        if (deltaMs > 0 && !timeshifted) return showBanner()
+        val target = playingMs + deltaMs
+        if (deltaMs > 0 && target >= timeshift.liveMs - config.liveBufferMs - 1_000) return goLive()
+        timeshifted = true
+        playFrom(timeshift.pointAt(target) ?: timeshift.startPoint())
+        showBanner()
+    }
+
+    fun togglePause() {
+        if (player.playWhenReady) {
+            timeshifted = true
+            player.pause()
+        } else {
+            player.play()
+        }
+        showBanner()
+    }
+
+    /** The end of what one connection recorded: carry on into the next (after a reconnect). */
+    fun onRecordingEnded() {
+        val next = timeshift.nextRunAfter(openedAt.offset)
+        when {
+            next != null -> playFrom(next)
+            else -> retryOrFail()
+        }
     }
 
     LaunchedEffect(playlistId, filter) {
@@ -222,7 +294,11 @@ fun LivePlayerScreen(
                 if (state == Player.STATE_READY) retries = 0
                 // A live stream never really ends; the server closed the connection. Without this the
                 // picture would sit frozen on the last frame.
-                if (state == Player.STATE_ENDED) retryOrFail()
+                if (state == Player.STATE_ENDED) onRecordingEnded()
+            }
+
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                paused = !playWhenReady
             }
 
             override fun onVideoSizeChanged(size: VideoSize) {
@@ -246,17 +322,35 @@ fun LivePlayerScreen(
         onDispose {
             player.removeListener(listener)
             player.release()
+            timeshift.stop()
+        }
+    }
+
+    // Where playback is in the recording, and how much has been heard (a rewind replays it).
+    LaunchedEffect(player) {
+        while (true) {
+            playingMs = openedAt.timeMs + player.currentPosition
+            liveMs = timeshift.liveMs
+            if (playingMs > heardUpToMs) heardUpToMs = playingMs
+            delay(500)
         }
     }
 
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
-        val observer = LifecycleEventObserver { _, event -> if (event == Lifecycle.Event.ON_STOP) player.pause() }
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP) {
+                timeshifted = true
+                player.pause()
+            }
+        }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    LaunchedEffect(bannerUntil) {
+    LaunchedEffect(bannerUntil, paused) {
+        // Paused: the banner stays up, showing how far behind live it is.
+        if (paused) return@LaunchedEffect
         delay((bannerUntil - System.currentTimeMillis()).coerceAtLeast(0))
         if (System.currentTimeMillis() >= bannerUntil) bannerVisible = false
     }
@@ -282,7 +376,13 @@ fun LivePlayerScreen(
     }
 
     BackHandler {
-        if (overlay != LiveOverlay.None) overlay = LiveOverlay.None else onExit()
+        if (overlay != LiveOverlay.None) {
+            overlay = LiveOverlay.None
+        } else {
+            // The channel carries on in the guide's preview window (LivePreview).
+            LivePreview.item = channels.getOrNull(index)?.takeIf { failed == null }?.let { LivePreview.Item(it, filter, config.userAgent) }
+            onExit()
+        }
     }
 
     val current = channels.getOrNull(index)
@@ -293,8 +393,11 @@ fun LivePlayerScreen(
     // Commercial breaks (CommercialBreaks.kt): cover the picture and mute until the show is back.
     // OK during a break ("watch anyway") uncovers it until the next one; OK again soon after
     // says it wasn't a commercial, and it's never hidden again.
+    // Not while replaying something already heard after a rewind: a repeat it has just heard
+    // would look like a commercial.
+    val replaying = playingMs < heardUpToMs - 2_000
     val breakAds = rememberCommercialBreak(
-        enabled = config.hideCommercials,
+        enabled = config.hideCommercials && !replaying,
         channelKey = current?.let { "${it.playlistId}:${it.key}" },
         generation = loadGeneration,
         tap = audioTap,
@@ -356,7 +459,15 @@ fun LivePlayerScreen(
                     event.key == Key.ChannelUp -> { tune(index + 1); true }
                     event.key == Key.ChannelDown -> { tune(index - 1); true }
                     event.key == Key.LastChannel -> { if (lastIndex >= 0) tune(lastIndex); true }
-                    event.key == Key.DirectionLeft || event.key == Key.DirectionRight || event.key == Key.Info -> {
+                    event.key == Key.MediaPlayPause -> { togglePause(); true }
+                    event.key == Key.MediaPlay -> { if (paused) togglePause() else showBanner(); true }
+                    event.key == Key.MediaPause -> { if (!paused) togglePause() else showBanner(); true }
+                    event.key == Key.MediaRewind -> { seekBy(-10_000); true }
+                    event.key == Key.MediaFastForward -> { seekBy(30_000); true }
+                    // Left/Right show what's on; while it's showing, they go back and ahead.
+                    event.key == Key.DirectionLeft -> { if (bannerVisible) seekBy(-10_000) else showBanner(); true }
+                    event.key == Key.DirectionRight -> { if (bannerVisible) seekBy(30_000) else showBanner(); true }
+                    event.key == Key.Info -> {
                         showBanner()
                         true
                     }
@@ -423,7 +534,11 @@ fun LivePlayerScreen(
             exit = slideOutVertically(tween(160)) { it / 4 } + fadeOut(tween(150)),
             modifier = Modifier.align(Alignment.BottomCenter),
         ) {
-            if (current != null) InfoBanner(current, onNow, upNext, now)
+            if (current != null) {
+                InfoBanner(current, onNow, upNext, now) {
+                    TimeshiftStatus(paused, timeshifted, behindMs = (liveMs - playingMs - config.liveBufferMs).coerceAtLeast(0))
+                }
+            }
         }
 
         if (numberEntry.isNotEmpty()) {
@@ -493,8 +608,31 @@ fun LivePlayerScreen(
     }
 }
 
+/** LIVE, or paused / how far behind live (Fast forward catches up). */
 @Composable
-private fun InfoBanner(channel: Channel, onNow: Program?, upNext: Program?, now: Long) {
+private fun TimeshiftStatus(paused: Boolean, timeshifted: Boolean, behindMs: Long) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (!timeshifted) {
+            Box(Modifier.size(10.dp).background(Color(0xFFE53935), androidx.compose.foundation.shape.CircleShape))
+            Text("LIVE", style = MaterialTheme.typography.labelLarge, color = Color.White)
+        } else {
+            val s = behindMs / 1000
+            val behind = when {
+                s < 5 -> "Just behind live"
+                s >= 3600 -> "%d:%02d:%02d behind live".format(s / 3600, s / 60 % 60, s % 60)
+                else -> "%d:%02d behind live".format(s / 60, s % 60)
+            }
+            Text(
+                (if (paused) "Paused  ·  $behind" else behind) + "  ·  Fast forward to catch up",
+                style = MaterialTheme.typography.labelLarge,
+                color = ShieldColors.OnSurfaceMuted,
+            )
+        }
+    }
+}
+
+@Composable
+private fun InfoBanner(channel: Channel, onNow: Program?, upNext: Program?, now: Long, extra: @Composable () -> Unit = {}) {
     val context = LocalContext.current
     val timeFormat = remember { DateFormat.getTimeFormat(context) }
     Row(
@@ -538,6 +676,7 @@ private fun InfoBanner(channel: Channel, onNow: Program?, upNext: Program?, now:
                     overflow = TextOverflow.Ellipsis,
                 )
             }
+            extra()
         }
     }
 }

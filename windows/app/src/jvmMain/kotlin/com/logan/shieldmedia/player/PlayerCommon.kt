@@ -92,6 +92,16 @@ data class PlaybackConfig(
 )
 
 /** mpv options that follow from [PlaybackConfig]. */
+private const val LIVE_TIMESHIFT_SECS = "14400"
+
+/** Where live TV's pause/rewind cache goes; mpv deletes its files, and anything left from a crash goes at start-up. */
+private val liveCacheDir: java.io.File by lazy {
+    java.io.File(com.logan.shieldmedia.platform.AppDirs.cache, "timeshift").apply {
+        deleteRecursively()
+        mkdirs()
+    }
+}
+
 fun PlaybackConfig.mpvOptions(live: Boolean = false): Map<String, String> = buildMap {
     put("user-agent", userAgent)
     if (audioPassthrough) put("audio-spdif", "ac3,eac3,dts,dts-hd,truehd")
@@ -101,8 +111,16 @@ fun PlaybackConfig.mpvOptions(live: Boolean = false): Map<String, String> = buil
     // (lines in another language) still show. The subtitles menu turns them on.
     put("subs-fallback", "no")
     if (live) {
-        put("cache-secs", (liveBufferMs / 1000.0 * 4).toString())
-        put("demuxer-readahead-secs", (liveBufferMs / 1000.0).toString())
+        // Pause and rewind (LivePlayerScreen): the channel keeps coming in while paused, into a
+        // cache on disk, and what was already watched stays there to go back to (up to ~3 GB,
+        // an hour or two at most channels' bitrates). Starts over on every channel change.
+        put("cache", "yes")
+        put("cache-on-disk", "yes")
+        put("demuxer-cache-dir", liveCacheDir.absolutePath)
+        put("demuxer-max-bytes", "3GiB")
+        put("demuxer-max-back-bytes", "3GiB")
+        put("cache-secs", LIVE_TIMESHIFT_SECS)
+        put("demuxer-readahead-secs", LIVE_TIMESHIFT_SECS)
         put("cache-pause-initial", "yes")
         put("cache-pause-wait", (liveBufferMs / 1000.0).toString())
         put("stream-lavf-o", "reconnect=1,reconnect_streamed=1,reconnect_delay_max=5")

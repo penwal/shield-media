@@ -63,12 +63,16 @@ private const val SLOW_MS = 6_000L // the status admits it's taking a while
  * connected and Home has its movies and shows (or Plex has failed, or there's no account), but
  * never before [MIN_MS]. After [MAX_MS] the app opens regardless: if Plex is still connecting
  * then, it gives up so the app opens on the "couldn't connect" message.
+ *
+ * It also comes back after "Who's watching?" at start-up: then [since] is when the profile was
+ * picked, and only a Home load begun after that (the new profile's) counts.
  */
 @Composable
-fun WelcomeScreen(container: AppContainer, onDone: () -> Unit) {
+fun WelcomeScreen(container: AppContainer, since: Long? = null, onDone: () -> Unit) {
     val plexState by container.plexSession.state.collectAsState()
     val sync by container.iptv.syncState.collectAsState()
-    val homeLoaded by HomeStartup.loaded.collectAsState()
+    val lastLoad by HomeStartup.lastLoad.collectAsState()
+    val homeLoaded = HomeStartup.loadedSince(lastLoad, since)
     var name by remember { mutableStateOf<String?>(null) }
     var slow by remember { mutableStateOf(false) }
     val enter = remember { Animatable(0f) }
@@ -85,13 +89,13 @@ fun WelcomeScreen(container: AppContainer, onDone: () -> Unit) {
         delay(SLOW_MS)
         slow = true
     }
-    LaunchedEffect(Unit) {
+    LaunchedEffect(since) {
         val start = System.currentTimeMillis()
         val opened = withTimeoutOrNull(MAX_MS) {
             val state = container.plexSession.state.first { it !is PlexState.Loading }
             // Connected: Home loads behind this screen; wait for its rows (or the profile picker).
             if (state is PlexState.Ready) {
-                HomeStartup.loaded.first { it }
+                HomeStartup.lastLoad.first { HomeStartup.loadedSince(it, since) }
                 delay(SETTLE_MS)
             }
         }
