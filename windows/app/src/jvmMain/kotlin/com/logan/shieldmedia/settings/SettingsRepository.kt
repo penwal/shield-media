@@ -19,6 +19,8 @@ data class PlayerSettings(
     val uiSize: UiSize = UiSize.Standard,
     /** Home's movie rows keep to major releases; the Movies section still shows everything. */
     val homeMajorTitles: Boolean = false,
+    /** Live TV: covers commercial breaks it recognises by their sound. */
+    val hideCommercials: Boolean = false, // beta: off until it has been tried more
 )
 
 /** Overall interface size, on top of Windows' own display scaling. */
@@ -57,6 +59,7 @@ class SettingsRepository {
         val LiveBufferKey = intPreferencesKey("live_buffer")
         val UiSizeKey = intPreferencesKey("ui_size")
         val HomeMajorTitles = booleanPreferencesKey("home_major_titles")
+        val HideCommercials = booleanPreferencesKey("hide_commercials")
     }
 
     val playerSettings: Flow<PlayerSettings> = store.data.map { p ->
@@ -68,6 +71,7 @@ class SettingsRepository {
             liveBuffer = LiveBuffer.entries.getOrNull(p[Keys.LiveBufferKey] ?: -1) ?: LiveBuffer.Balanced,
             uiSize = UiSize.entries.getOrNull(p[Keys.UiSizeKey] ?: -1) ?: UiSize.Standard,
             homeMajorTitles = p[Keys.HomeMajorTitles] ?: false,
+            hideCommercials = p[Keys.HideCommercials] ?: false,
         )
     }
 
@@ -93,6 +97,10 @@ class SettingsRepository {
 
     suspend fun setAudioLanguage(value: AudioLanguage) {
         store.edit { it[Keys.AudioLanguageKey] = value.ordinal }
+    }
+
+    suspend fun setHideCommercials(value: Boolean) {
+        store.edit { it[Keys.HideCommercials] = value }
     }
 
     suspend fun setRtxUpscaling(value: Boolean) {

@@ -141,7 +141,17 @@ class PlexHomeViewModel(
             if (focusedItem == null) focusedItem = hubs.firstOrNull()?.items?.firstOrNull()
         }
             .onFailure { if (_hubs.value !is Loadable.Ready) _hubs.value = Loadable.Failed(it.message ?: "Unknown error") }
+        HomeStartup.loaded.value = true
     }
+}
+
+/**
+ * When the app starts, the welcome screen stays up until Home has its rows (see WelcomeScreen),
+ * so the app opens on a full Home instead of placeholders.
+ */
+object HomeStartup {
+    /** Home has finished loading at least once (its rows, or an error to show). */
+    val loaded = MutableStateFlow(false)
 }
 
 private val lastHubs = java.util.concurrent.ConcurrentHashMap<String, List<PlexHub>>()

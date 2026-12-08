@@ -128,7 +128,7 @@ class MpvPlayer(
             opt("hwdec", if (rtxUpscale) "d3d11va,auto-safe" else "auto-safe")
             // With Windows HDR turned on, HDR and Dolby Vision go out as HDR; otherwise tone-mapped.
             opt("target-colorspace-hint", "yes")
-            opt("video-sync", "display-resample")
+            opt("video-sync", if (background) "audio" else "display-resample")
             opt("keepaspect", "yes")
             opt("background-color", "#000000")
         } else {
@@ -270,6 +270,26 @@ class MpvPlayer(
     }
 
     fun setVolume(percent: Int) = setProperty("volume", percent.toString())
+
+    @Volatile private var background = false
+    private var dropsWhenHidden = 0L
+
+    /**
+     * Another app is in front (or this one is again). In front, frames are paced to the display
+     * for the smoothest motion; behind a game that pacing goes wrong (the game, G-Sync or
+     * FreeSync change the display's timing), so frames follow the audio clock instead.
+     */
+    fun setBackground(background: Boolean) {
+        if (output != MpvOutput.Window || this.background == background) return
+        this.background = background
+        setProperty("video-sync", if (background) "audio" else "display-resample")
+        val drops = (getProperty("frame-drop-count")?.toLongOrNull() ?: 0L) + (getProperty("mistimed-frame-count")?.toLongOrNull() ?: 0L)
+        if (background) {
+            dropsWhenHidden = drops
+        } else if (ctx != null) {
+            com.logan.shieldmedia.platform.Log.i("Player", "While in the background: ${drops - dropsWhenHidden} frames dropped or late")
+        }
+    }
 
     /** Picks an audio track by mpv id. */
     fun selectAudio(id: Int) = setProperty("aid", id.toString())

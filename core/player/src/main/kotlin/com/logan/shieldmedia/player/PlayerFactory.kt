@@ -33,16 +33,20 @@ data class PlaybackConfig(
 object PlayerFactory {
     private const val VOD_BUFFER_BYTES = 200 * 1024 * 1024
 
-    /** [live]: small start buffer so channel changes are fast (TiviMate-style zapping). */
+    /**
+     * [live]: small start buffer so channel changes are fast (TiviMate-style zapping).
+     * [audioTap]: gets a copy of the decoded audio (commercial detection).
+     */
     fun create(
         context: Context,
         config: PlaybackConfig,
         live: Boolean = false,
         audioDelay: AudioDelay = AudioDelay(),
+        audioTap: AudioTap? = null,
     ): ExoPlayer {
         // Platform (hardware) decoders first; FFmpeg only for formats the Shield can't decode itself
         // (TrueHD, DTS, DTS-HD when passthrough is off).
-        val renderers = ShieldRenderersFactory(context, config.audioPassthrough, audioDelay)
+        val renderers = ShieldRenderersFactory(context, config.audioPassthrough, audioDelay, audioTap)
             .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
             .setEnableDecoderFallback(true)
 
@@ -121,6 +125,7 @@ private class ShieldRenderersFactory(
     context: Context,
     private val passthrough: Boolean,
     private val audioDelay: AudioDelay,
+    private val audioTap: AudioTap?,
 ) : DefaultRenderersFactory(context) {
 
     override fun buildAudioSink(
@@ -134,6 +139,7 @@ private class ShieldRenderersFactory(
             @Suppress("DEPRECATION")
             builder.setAudioCapabilities(AudioCapabilities.DEFAULT_AUDIO_CAPABILITIES)
         }
+        audioTap?.let { builder.setAudioProcessors(arrayOf(it.processor)) }
         return DelayedAudioSink(builder.build(), audioDelay)
     }
 }

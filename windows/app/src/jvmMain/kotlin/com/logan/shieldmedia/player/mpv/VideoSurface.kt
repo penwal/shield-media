@@ -54,6 +54,14 @@ fun VideoSurface(player: MpvPlayer, modifier: Modifier = Modifier) {
         factory = { MpvCanvas(player) },
         modifier = modifier,
     )
+    // Smooth behind another app too (a game): see BackgroundPlayback.
+    LaunchedEffect(player) {
+        com.logan.shieldmedia.platform.BackgroundPlayback.foreground.collect { player.setBackground(!it) }
+    }
+    DisposableEffect(player) {
+        com.logan.shieldmedia.platform.BackgroundPlayback.videoOpened()
+        onDispose { com.logan.shieldmedia.platform.BackgroundPlayback.videoClosed() }
+    }
 }
 
 private class MpvCanvas(private val player: MpvPlayer) : Canvas() {

@@ -62,7 +62,9 @@ import androidx.compose.ui.input.pointer.onPointerEvent
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
@@ -151,6 +153,16 @@ fun LivePlayerScreen(
     val upStep = remember { if (repo.upIsNextChannel) 1 else -1 }
     val scope = rememberCoroutineScope()
     var reconnectJob by remember { mutableStateOf<Job?>(null) }
+    // Counts stream opens (tunes and reconnects): commercial detection starts over on each.
+    var loadGeneration by remember { mutableIntStateOf(0) }
+    var overlaySize by remember { mutableStateOf(IntSize.Zero) }
+
+    /** Opens [url]; any recording for commercial detection stops first (CommercialBreaks.kt). */
+    fun openStream(url: String) {
+        player.setProperty("stream-record", "")
+        loadGeneration++
+        player.load(url)
+    }
 
     fun showControls() {
         controlsUntil = System.currentTimeMillis() + CONTROLS_MS
@@ -163,7 +175,7 @@ fun LivePlayerScreen(
         reconnectJob?.cancel()
         reconnectJob = scope.launch {
             delay(afterMs)
-            player.load(channel.streamUrl)
+            openStream(channel.streamUrl)
         }
     }
 
@@ -185,7 +197,7 @@ fun LivePlayerScreen(
         index = wrapped
         failed = null
         retries = 0
-        player.load(channels[wrapped].streamUrl)
+        openStream(channels[wrapped].streamUrl)
         showControls()
     }
 
@@ -214,7 +226,6 @@ fun LivePlayerScreen(
     LaunchedEffect(loaded, buffering) { if (loaded && !buffering) retries = 0 }
     LaunchedEffect(audioDelayMs) { player.setProperty("audio-delay", (-audioDelayMs / 1000.0).toString()) }
     LaunchedEffect(volume) { player.setVolume(volume) }
-    LaunchedEffect(muted) { player.setProperty("mute", if (muted) "yes" else "no") }
 
     LaunchedEffect(controlsUntil, overlay) {
         if (overlay != LiveOverlay.None) return@LaunchedEffect
@@ -254,11 +265,39 @@ fun LivePlayerScreen(
     val onNow = programs.firstOrNull { it.isAiring(now) }
     val upNext = programs.firstOrNull { it.start >= (onNow?.stop ?: now) }
 
+    // Commercial breaks (CommercialBreaks.kt): cover the picture and mute until the show is back,
+    // with the live picture small in a corner. Enter ("watch anyway") uncovers it until the next
+    // break; N says it wasn't a commercial at all, and it's never hidden again.
+    val breakAds = rememberCommercialBreak(
+        enabled = config.hideCommercials,
+        channelKey = current?.let { "${it.playlistId}:${it.key}" },
+        generation = loadGeneration,
+        player = player,
+    )
+    var peeking by remember { mutableStateOf(false) }
+    LaunchedEffect(breakAds.isEmpty()) { if (breakAds.isEmpty()) peeking = false }
+    val covered = breakAds.isNotEmpty() && !peeking && failed == null && current != null
+    LaunchedEffect(muted, covered) { player.setProperty("mute", if (muted || covered) "yes" else "no") }
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    LaunchedEffect(covered, overlaySize) {
+        val margins = if (covered) with(density) { previewMargins(overlaySize) } else null
+        listOf("left", "right", "top", "bottom").forEachIndexed { i, side ->
+            player.setProperty("video-margin-ratio-$side", "%.4f".format(java.util.Locale.ROOT, margins?.get(i) ?: 0.0))
+        }
+    }
+    fun notCommercial() {
+        val ids = breakAds
+        scope.launch(kotlinx.coroutines.Dispatchers.Default) { com.logan.shieldmedia.iptv.ads.Commercials.detector.notCommercial(ids) }
+        peeking = true
+    }
+
     fun onKey(event: KeyEvent): Boolean {
         if (event.type != KeyEventType.KeyDown) return false
         if (overlay != LiveOverlay.None) return false
         val ch = event.utf16CodePoint.toChar()
         when {
+            covered && (event.key == Key.Enter || event.key == Key.NumPadEnter) -> peeking = true
+            covered && event.key == Key.N -> notCommercial()
             ch.isDigit() -> if (numberEntry.length < 5) numberEntry += ch
             event.key == Key.DirectionUp -> tune(index + upStep)
             event.key == Key.DirectionDown -> tune(index - upStep)
@@ -293,6 +332,7 @@ fun LivePlayerScreen(
         Box(
             Modifier
                 .fillMaxSize()
+                .onSizeChanged { overlaySize = it }
                 .onPointerEvent(PointerEventType.Move) { e ->
                     // Only real movement counts (Windows also reports a "move" on going full
                     // screen or hiding the cursor, which kept the controls up).
@@ -322,6 +362,9 @@ fun LivePlayerScreen(
                 }
                 .then(if (!controlsVisible && overlay == LiveOverlay.None) Modifier.pointerHoverIcon(HiddenPointer) else Modifier),
         ) {
+            AnimatedVisibility(visible = covered, enter = fadeIn(tween(350)), exit = fadeOut(tween(700))) {
+                current?.let { CommercialCover(it, onNow?.title, onWatchAnyway = { peeking = true }, onNotCommercial = ::notCommercial) }
+            }
             if ((buffering || !loaded) && failed == null && current != null) {
                 Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
                     AsyncImage(current.logo, contentDescription = null, contentScale = ContentScale.Fit, modifier = Modifier.size(160.dp, 90.dp))

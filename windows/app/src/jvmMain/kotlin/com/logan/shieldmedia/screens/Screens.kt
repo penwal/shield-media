@@ -240,6 +240,11 @@ fun SettingsScreen(
                     }
                 }
                 item {
+                    SettingRow("Hide commercials on live TV (beta: learns them as they repeat)", settings.hideCommercials) {
+                        scope.launch { repository.setHideCommercials(it) }
+                    }
+                }
+                item {
                     SettingRow("Show playback stats overlay", settings.showStatsOverlay) {
                         scope.launch { repository.setShowStatsOverlay(it) }
                     }

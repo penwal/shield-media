@@ -168,6 +168,8 @@ private fun RootGraph(container: AppContainer, rootNav: NavHostController) {
             runCatching { container.plexSession.homeUsers() }.getOrDefault(emptyList()).size > 1
         ) {
             rootNav.navigate(PLEX_PROFILES_ROUTE)
+            // The welcome screen steps aside for "Who's watching?": Home loads after a profile is picked.
+            com.logan.shieldmedia.plex.ui.HomeStartup.loaded.value = true
         }
     }
     // Watching together as a guest: what the host picks opens here by itself. (A Plex player that's

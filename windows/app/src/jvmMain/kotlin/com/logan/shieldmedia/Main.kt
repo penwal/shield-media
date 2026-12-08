@@ -54,6 +54,7 @@ fun main() {
         previousHandler?.uncaughtException(thread, error)
     }
     com.logan.shieldmedia.platform.Log.i("App", "Plex Reforged ${com.logan.shieldmedia.platform.APP_VERSION} on ${System.getProperty("os.name")} ${System.getProperty("os.version")}")
+    com.logan.shieldmedia.platform.BackgroundPlayback.start()
     val container = AppContainer()
     val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     appScope.launch { container.plexSession.start() }

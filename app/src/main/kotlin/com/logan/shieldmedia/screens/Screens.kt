@@ -164,7 +164,7 @@ fun SettingsScreen(
                 }
 
                 item {
-                    SettingRow("Hide commercials on live TV (beta)", settings.hideCommercials) {
+                    SettingRow("Hide commercials on live TV (beta: learns them as they repeat)", settings.hideCommercials) {
                         scope.launch { repository.setHideCommercials(it) }
                     }
                 }

@@ -46,26 +46,29 @@ import com.logan.shieldmedia.designsystem.Motion
 import com.logan.shieldmedia.designsystem.ShieldColors
 import com.logan.shieldmedia.iptv.SyncState
 import com.logan.shieldmedia.plex.PlexState
+import com.logan.shieldmedia.plex.ui.HomeStartup
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.Calendar
 
 private const val MIN_MS = 2_500L // long enough to read, never a flash
-private const val MAX_MS = 15_000L // then the app opens on Plex's "couldn't connect" screen
-private const val SETTLE_MS = 700L // after connecting, a beat for Home's rows to arrive behind
+private const val MAX_MS = 20_000L // then the app opens anyway (on "couldn't connect" if Plex never answered)
+private const val SETTLE_MS = 500L // after Home's rows arrive, a beat for their pictures
 private const val SLOW_MS = 6_000L // the status admits it's taking a while
 
 /**
  * Shown once when the app starts, over the app as it loads underneath: the brand, a greeting
  * for whoever's profile is signed in, and what's being loaded. Calls [onDone] once Plex has
- * connected (or failed) and Home has had a moment, but never before [MIN_MS]. If Plex is still
- * connecting after [MAX_MS], it gives up so the app opens on the "couldn't connect" message.
+ * connected and Home has its movies and shows (or Plex has failed, or there's no account), but
+ * never before [MIN_MS]. After [MAX_MS] the app opens regardless: if Plex is still connecting
+ * then, it gives up so the app opens on the "couldn't connect" message.
  */
 @Composable
 fun WelcomeScreen(container: AppContainer, onDone: () -> Unit) {
     val plexState by container.plexSession.state.collectAsState()
     val sync by container.iptv.syncState.collectAsState()
+    val homeLoaded by HomeStartup.loaded.collectAsState()
     var name by remember { mutableStateOf<String?>(null) }
     var slow by remember { mutableStateOf(false) }
     val enter = remember { Animatable(0f) }
@@ -84,10 +87,18 @@ fun WelcomeScreen(container: AppContainer, onDone: () -> Unit) {
     }
     LaunchedEffect(Unit) {
         val start = System.currentTimeMillis()
-        val connected = withTimeoutOrNull(MAX_MS) {
-            container.plexSession.state.first { it !is PlexState.Loading }
+        val opened = withTimeoutOrNull(MAX_MS) {
+            val state = container.plexSession.state.first { it !is PlexState.Loading }
+            // Connected: Home loads behind this screen; wait for its rows (or the profile picker).
+            if (state is PlexState.Ready) {
+                HomeStartup.loaded.first { it }
+                delay(SETTLE_MS)
+            }
         }
-        if (connected == null) container.plexSession.giveUpWaiting() else delay(SETTLE_MS)
+        if (opened == null) {
+            container.plexSession.giveUpWaiting() // only if it's still connecting
+            com.logan.shieldmedia.platform.Log.i("Welcome", "Opened after ${MAX_MS / 1000}s without Home loaded (Plex: ${container.plexSession.state.value::class.simpleName})")
+        }
         delay((MIN_MS - (System.currentTimeMillis() - start)).coerceAtLeast(0))
         onDone()
     }
@@ -95,6 +106,7 @@ fun WelcomeScreen(container: AppContainer, onDone: () -> Unit) {
     val status = when {
         plexState is PlexState.Loading && slow -> "Still trying to reach your Plex server"
         plexState is PlexState.Loading -> "Connecting to your Plex server"
+        plexState is PlexState.Ready && !homeLoaded -> "Loading your movies and shows"
         sync is SyncState.Running -> "Updating the TV guide"
         plexState is PlexState.Ready -> "Getting your library ready"
         else -> "Starting up"

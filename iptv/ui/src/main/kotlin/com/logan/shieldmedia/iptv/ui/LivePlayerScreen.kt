@@ -92,18 +92,22 @@ import com.logan.shieldmedia.player.AudioDelay
 import com.logan.shieldmedia.player.OptionsPanel
 import com.logan.shieldmedia.player.PanelRow
 import com.logan.shieldmedia.player.PlaybackConfig
+import com.logan.shieldmedia.player.AudioTap
 import com.logan.shieldmedia.player.PlayerFactory
 import com.logan.shieldmedia.player.audioOptions
 import com.logan.shieldmedia.player.selectTrack
 import com.logan.shieldmedia.player.subtitleOptions
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import java.util.Date
 
 private const val BANNER_MS = 4_000L
 private const val NUMBER_ENTRY_MS = 1_400L
 private const val MAX_RETRIES = 6
+/** After "watch anyway", how long OK again means "not a commercial". */
+private const val NOT_COMMERCIAL_WINDOW_MS = 6_000L
 
 private enum class LiveOverlay { None, Channels, Options }
 
@@ -127,7 +131,9 @@ fun LivePlayerScreen(
     val context = LocalContext.current
     val audioDelay = remember { AudioDelay() }
     var audioDelayMs by remember { mutableIntStateOf(0) }
-    val player = remember { PlayerFactory.create(context, config.copy(autoFrameRate = false), live = true, audioDelay = audioDelay) }
+    // A copy of the audio, for commercial detection (CommercialBreaks.kt).
+    val audioTap = remember { AudioTap() }
+    val player = remember { PlayerFactory.create(context, config.copy(autoFrameRate = false), live = true, audioDelay = audioDelay, audioTap = audioTap) }
     var channels by remember { mutableStateOf<List<Channel>>(emptyList()) }
     var index by remember { mutableIntStateOf(-1) }
     var lastIndex by remember { mutableIntStateOf(-1) }
@@ -148,8 +154,10 @@ fun LivePlayerScreen(
     val upStep = remember { if (repo.upIsNextChannel) 1 else -1 }
     val scope = rememberCoroutineScope()
     var reconnectJob by remember { mutableStateOf<Job?>(null) }
-    val videoSurface = remember { VideoSurfaceRef() }
     var peeking by remember { mutableStateOf(false) }
+    var peekedAt by remember { mutableLongStateOf(0L) }
+    // Counts stream opens (tunes and reconnects): commercial detection starts over on each.
+    var loadGeneration by remember { mutableIntStateOf(0) }
 
     fun showBanner() {
         bannerUntil = System.currentTimeMillis() + BANNER_MS
@@ -163,6 +171,7 @@ fun LivePlayerScreen(
         buffering = true
         reconnectJob = scope.launch {
             delay(afterMs)
+            loadGeneration++
             player.setMediaItem(MediaItem.fromUri(channel.streamUrl))
             player.prepare()
             player.playWhenReady = true
@@ -189,6 +198,7 @@ fun LivePlayerScreen(
         retries = 0
         buffering = true
         val channel = channels[wrapped]
+        loadGeneration++
         player.setMediaItem(MediaItem.fromUri(channel.streamUrl))
         player.prepare()
         player.playWhenReady = true
@@ -281,15 +291,25 @@ fun LivePlayerScreen(
     val upNext = programs.firstOrNull { it.start >= (onNow?.stop ?: now) }
 
     // Commercial breaks (CommercialBreaks.kt): cover the picture and mute until the show is back.
-    // OK during a break ("watch anyway") uncovers it until the next one.
-    val inBreak = rememberCommercialBreak(
+    // OK during a break ("watch anyway") uncovers it until the next one; OK again soon after
+    // says it wasn't a commercial, and it's never hidden again.
+    val breakAds = rememberCommercialBreak(
         enabled = config.hideCommercials,
         channelKey = current?.let { "${it.playlistId}:${it.key}" },
-        surface = videoSurface,
-        isPlaying = { player.isPlaying },
+        generation = loadGeneration,
+        tap = audioTap,
     )
+    val inBreak = breakAds.isNotEmpty()
     LaunchedEffect(inBreak) { if (!inBreak) peeking = false }
     val covered = inBreak && !peeking && failed == null
+    var hintVisible by remember { mutableStateOf(false) }
+    LaunchedEffect(peeking, peekedAt) {
+        hintVisible = peeking
+        if (peeking) {
+            delay(NOT_COMMERCIAL_WINDOW_MS)
+            hintVisible = false
+        }
+    }
     LaunchedEffect(covered) { player.volume = if (covered) 0f else 1f }
 
     Box(
@@ -306,7 +326,18 @@ fun LivePlayerScreen(
                     }
                     if (event.type == KeyEventType.KeyUp) {
                         if (!longPressHandled) {
-                            if (covered) peeking = true else overlay = LiveOverlay.Channels
+                            when {
+                                covered -> {
+                                    peeking = true
+                                    peekedAt = System.currentTimeMillis()
+                                }
+                                hintVisible && inBreak -> {
+                                    val ids = breakAds
+                                    scope.launch(Dispatchers.Default) { Commercials.detector(context).notCommercial(ids) }
+                                    hintVisible = false
+                                }
+                                else -> overlay = LiveOverlay.Channels
+                            }
                         }
                         longPressHandled = false
                     }
@@ -353,7 +384,6 @@ fun LivePlayerScreen(
                     SurfaceView(ctx).apply {
                         keepScreenOn = true
                         player.setVideoSurfaceView(this)
-                        videoSurface.view = this
                     }
                 },
                 modifier = Modifier.aspectRatio(videoAspect),
@@ -362,6 +392,14 @@ fun LivePlayerScreen(
 
         AnimatedVisibility(visible = covered && current != null, enter = fadeIn(tween(350)), exit = fadeOut(tween(700))) {
             current?.let { CommercialCover(it, onNow?.title) }
+        }
+        AnimatedVisibility(
+            visible = hintVisible && inBreak,
+            enter = fadeIn(tween(200)),
+            exit = fadeOut(tween(300)),
+            modifier = Modifier.align(Alignment.TopCenter).padding(top = 40.dp),
+        ) {
+            NotCommercialHint()
         }
 
         if (buffering && failed == null && current != null) {
