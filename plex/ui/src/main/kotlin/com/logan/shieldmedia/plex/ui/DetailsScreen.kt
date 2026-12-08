@@ -19,7 +19,9 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ThumbDown
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Replay
 import androidx.compose.runtime.Composable
@@ -86,6 +88,9 @@ class PlexDetailsViewModel(private val env: PlexEnv, private val ratingKey: Stri
     /** Rating keys on the server's Continue Watching row (in progress, or a show's up-next episode). */
     var continueWatching by mutableStateOf<Set<String>>(emptySet())
         private set
+    /** A movie this profile said "Not interested" in: For You leaves it out. */
+    var notInterested by mutableStateOf(false)
+        private set
     val focus = FocusMemory()
     private var seasonJob: Job? = null
 
@@ -114,6 +119,7 @@ class PlexDetailsViewModel(private val env: PlexEnv, private val ratingKey: Stri
             }
         }.onSuccess { (item, seasonKey) ->
             _item.value = Loadable.Ready(item)
+            if (item.type == "movie") viewModelScope.launch { notInterested = runCatching { env.library.isNotInterested(item) }.getOrDefault(false) }
             // Reloading (back from the player) stays on the season being browsed.
             if (item.type == "show") loadSeasons(item, seasonKey ?: selectedSeason?.ratingKey)
         }.onFailure { _item.value = Loadable.Failed(it.message ?: "Unknown error") }
@@ -138,6 +144,13 @@ class PlexDetailsViewModel(private val env: PlexEnv, private val ratingKey: Stri
         } else {
             runCatching { env.library.children(env.server, initial.ratingKey) }.getOrNull() ?: episodes.orEmpty()
         }
+    }
+
+    /** "Not interested" on a movie's page: hides it from For You, or (pressed again) brings it back. */
+    fun toggleNotInterested(item: PlexItem) {
+        val hidden = !notInterested
+        notInterested = hidden
+        viewModelScope.launch { runCatching { env.library.setNotInterested(item, hidden) } }
     }
 
     /**
@@ -300,6 +313,15 @@ private fun DetailsHero(env: PlexEnv, item: PlexItem, vm: PlexDetailsViewModel, 
                         vm.removeFromContinueWatching(playable)
                     },
                     modifier = Modifier.focusMemory(vm.focus, "remove"),
+                )
+            }
+            // Keeps a movie off For You; pressed again, it can come back.
+            if (item.type == "movie") {
+                SecondaryButton(
+                    text = if (vm.notInterested) "Hidden from For You" else "Not interested",
+                    icon = if (vm.notInterested) Icons.AutoMirrored.Filled.Undo else Icons.Filled.ThumbDown,
+                    onClick = { vm.toggleNotInterested(item) },
+                    modifier = Modifier.focusMemory(vm.focus, "not-interested"),
                 )
             }
         }

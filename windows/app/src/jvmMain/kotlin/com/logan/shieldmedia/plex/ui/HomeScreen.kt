@@ -81,8 +81,8 @@ class PlexHomeViewModel(
     /**
      * Re-fetched whenever Home is shown again, so Continue Watching reflects what was just played.
      * The lineup is chosen here rather than following Plex's Home settings: Continue Watching,
-     * Recommended for You,
      * then movies (released, added), shows (released, added), and Plex's seasonal row if one is on.
+     * Recommendations have their own page (For You).
      * Premium (Blu-Ray) libraries keep to their own screen.
      */
     fun refresh() = viewModelScope.launch {
@@ -91,20 +91,6 @@ class PlexHomeViewModel(
         // holds Home up for long.
         val upcoming = viewModelScope.async {
             runCatching { kotlinx.coroutines.withTimeoutOrNull(8_000) { env.library.comingSoon(env.server) } }.getOrNull().orEmpty()
-        }
-        // Recommended for You: this profile's history against every unwatched movie. Worked out
-        // alongside the other rows, and never holds Home up for long either.
-        val recommended = viewModelScope.async {
-            runCatching {
-                kotlinx.coroutines.withTimeoutOrNull(10_000) {
-                    val movieSections = env.library.sections(env.server).filter { it.type == "movie" }
-                    env.library.recommendedMovies(
-                        env.server,
-                        historySections = movieSections.map { it.key },
-                        candidateSections = movieSections.filterNot { isPremiumLibrary(it.title) }.map { it.key },
-                    )
-                }
-            }.getOrNull().orEmpty()
         }
         val result = runCatching {
             val sections = env.library.sections(env.server)
@@ -151,9 +137,6 @@ class PlexHomeViewModel(
                 env.library.continueWatching(env.server)
                     ?.let { h -> h.copy(items = h.items.filterNot { it.isPremium() }) }
                     ?.takeIf { it.items.isNotEmpty() },
-                recommended.await().takeIf { it.isNotEmpty() }
-                    ?.let { PlexHub(hubIdentifier = RECOMMENDED_HUB, context = RECOMMENDED_HUB, title = "Recommended for You", type = "movie", items = it) }
-                    ?.let { if (majorOnly) majorOnly(it) else it },
                 if (majorOnly) majorRow(released, "originallyAvailableAt:desc") else released,
                 if (majorOnly) majorRow(added, "addedAt:desc") else added,
                 upcoming.await().takeIf { it.isNotEmpty() }?.let {
@@ -207,7 +190,6 @@ private val lastHubs = java.util.concurrent.ConcurrentHashMap<String, List<PlexH
 
 /** Major-studio movies not out yet (PlexLibrary.comingSoon); OK plays a trailer. */
 private const val COMING_SOON_HUB = "reforged.coming-soon"
-private const val RECOMMENDED_HUB = "reforged.recommended"
 
 internal fun PlexHub.isContinueWatching() =
     hubIdentifier.contains("continue", ignoreCase = true) || hubIdentifier.contains("ondeck", ignoreCase = true)
@@ -312,16 +294,19 @@ private fun HubRow(
     }
 }
 
-/** Title (or logo), facts and summary of whatever card has focus. */
+/**
+ * Title (or logo), facts and summary of whatever card has focus. [eyebrow], if any, sits above
+ * the title in the accent colour: For You says there why a title was picked.
+ */
 @Composable
-internal fun Hero(env: PlexEnv, item: PlexItem?, modifier: Modifier = Modifier) {
+internal fun Hero(env: PlexEnv, item: PlexItem?, modifier: Modifier = Modifier, eyebrow: String? = null) {
     AnimatedContent(
-        targetState = item,
-        contentKey = { it?.ratingKey },
+        targetState = item to eyebrow,
+        contentKey = { (it.first?.ratingKey) + "|" + it.second },
         transitionSpec = { fadeIn(tween(Motion.ENTER_MS, easing = Motion.EaseOut)) togetherWith fadeOut(tween(Motion.EXIT_MS)) },
         modifier = modifier.fillMaxWidth().padding(horizontal = Spacing.ScreenH),
         label = "hero",
-    ) { focused ->
+    ) { (focused, why) ->
         if (focused == null) return@AnimatedContent
         // wrapContentWidth: AnimatedContent passes its full width down as a minimum, which would
         // otherwise defeat the width cap and run text across the bright side of the artwork.
@@ -329,6 +314,15 @@ internal fun Hero(env: PlexEnv, item: PlexItem?, modifier: Modifier = Modifier) 
             Modifier.wrapContentWidth(Alignment.Start).widthIn(max = 560.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
+            why?.let {
+                Text(
+                    it,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = ShieldColors.Accent,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
             TitleOrLogo(env, focused, maxLogoHeight = 84.dp)
             if (focused.type == "episode") {
                 Text(

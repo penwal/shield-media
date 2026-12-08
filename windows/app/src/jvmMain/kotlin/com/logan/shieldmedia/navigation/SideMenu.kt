@@ -162,6 +162,7 @@ fun SideMenu(
 
         MenuItem(Destination.Search.asEntry(), currentSection, select)
         MenuItem(Destination.Home.asEntry(), currentSection, select)
+        MenuItem(Destination.ForYou.asEntry(), currentSection, select)
         // Always here, even offline: downloads play with no server.
         MenuItem(Destination.Downloads.asEntry(), currentSection, select)
         MenuItem(Destination.Together.asEntry(), currentSection, select)

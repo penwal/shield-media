@@ -71,6 +71,7 @@ import com.logan.shieldmedia.designsystem.ShieldColors
 import com.logan.shieldmedia.plex.PlexItem
 import com.logan.shieldmedia.plex.ui.PlexDetailsScreen
 import com.logan.shieldmedia.plex.ui.PlexGate
+import com.logan.shieldmedia.plex.ui.PlexForYouScreen
 import com.logan.shieldmedia.plex.ui.PlexHomeScreen
 import com.logan.shieldmedia.plex.ui.PlexLibraryScreen
 import com.logan.shieldmedia.plex.ui.PlexShowcaseScreen
@@ -563,6 +564,9 @@ private fun MainScaffold(
                             .collectAsState(initial = null)
                         // Waits for the setting, so Home doesn't load one way and then the other.
                         majorOnly?.let { major -> plex { env -> PlexHomeScreen(env, onOpen = openItem, onPlay = onPlayPlex, majorOnly = major) } }
+                    }
+                    composable(Destination.ForYou.route) {
+                        plex { env -> PlexForYouScreen(env, onOpen = openItem) }
                     }
                     composable(
                         LIBRARY_ROUTE,

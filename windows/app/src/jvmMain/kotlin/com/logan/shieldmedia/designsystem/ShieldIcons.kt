@@ -29,6 +29,7 @@ import com.logan.shieldmedia.resources.ic_rotate_cw
 import com.logan.shieldmedia.resources.ic_search
 import com.logan.shieldmedia.resources.ic_settings
 import com.logan.shieldmedia.resources.ic_sliders_horizontal
+import com.logan.shieldmedia.resources.ic_sparkles
 import com.logan.shieldmedia.resources.ic_star
 import com.logan.shieldmedia.resources.ic_tv_minimal
 import org.jetbrains.compose.resources.DrawableResource
@@ -58,6 +59,7 @@ object ShieldIcons {
     val Disc = Res.drawable.ic_disc_3
     val Download = Res.drawable.ic_download
     val Together = Res.drawable.ic_users
+    val Sparkles = Res.drawable.ic_sparkles
 }
 
 @Composable

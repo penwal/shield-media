@@ -34,6 +34,7 @@ object ShieldIcons {
     @DrawableRes val Channels = R.drawable.ic_list_video
     @DrawableRes val Disc = R.drawable.ic_disc_3
     @DrawableRes val Together = R.drawable.ic_users
+    @DrawableRes val Sparkles = R.drawable.ic_sparkles
 }
 
 @Composable

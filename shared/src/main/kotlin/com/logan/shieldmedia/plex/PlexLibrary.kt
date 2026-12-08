@@ -162,86 +162,81 @@ class PlexLibrary(private val session: PlexSession) {
         }
     }
 
-    // ---- coming soon (Plex's online catalogue, not the server) ----
+    // ---- for you ----
 
-    /** "server id|token" -> (when worked out, the picks). */
-    private val recommendedCache = ConcurrentHashMap<String, Pair<Long, List<PlexItem>>>()
+    /** "server id|token" -> (when worked out, the profile's taste). */
+    private val tasteCache = ConcurrentHashMap<String, Pair<Long, Taste>>()
+    /** "server id|token|ratingKey" -> (when fetched, Plex's similar list). */
+    private val similarCache = ConcurrentHashMap<String, Pair<Long, List<PlexItem>>>()
+    /** New each time the app starts: For You is shuffled differently each run, but stays put within one. */
+    private val forYouSeed = kotlin.random.Random.nextLong()
+
+    /** Plex's own "similar" list for a title on [server], kept for half an hour. */
+    private suspend fun similar(server: ActiveServer, ratingKey: String): List<PlexItem> {
+        val key = "${server.id}|${server.token.hashCode()}|$ratingKey"
+        similarCache[key]?.let { (at, items) -> if (System.currentTimeMillis() - at < 30 * 60_000L) return items }
+        val items = runCatching { server.container("/library/metadata/$ratingKey/similar", "count" to 40).metadata }.getOrDefault(emptyList())
+        similarCache[key] = System.currentTimeMillis() to items
+        return items
+    }
 
     /**
-     * Home's "Recommended for You": unwatched movies from [candidateSections], ranked against
-     * what this profile has watched in [historySections] (the server answers for whoever's token
-     * [server] carries, so each profile gets its own). A movie scores for being on Plex's similar
-     * list of a recent watch, for genres the profile watches most, and for sharing directors or
-     * main cast with it; recent watches count more, and well-rated films get a small lift. Empty
-     * until the profile has watched a few movies. Worked out again after half an hour.
+     * The For You page for whoever's token [server] carries (each profile gets its own): rows of
+     * unwatched movies from [candidateSections], chosen from what the profile has watched in
+     * [historySections] (see [forYouRows]). Empty until the profile has watched a few movies.
+     * What they watch is worked out again after half an hour; the rows are shuffled differently
+     * each time the app starts. Movies the profile said "Not interested" in never show.
      */
-    suspend fun recommendedMovies(server: ActiveServer, historySections: List<String>, candidateSections: List<String>): List<PlexItem> {
+    suspend fun forYou(server: ActiveServer, historySections: List<String>, candidateSections: List<String>): List<ForYouRow> {
+        val taste = taste(server, historySections, candidateSections) ?: return emptyList()
+        val similarOf = coroutineScope {
+            taste.becauseSeeds().map { seed -> async { seed.ratingKey to similar(server, seed.ratingKey) } }.map { it.await() }.toMap()
+        }
+        return taste.forYouRows(similarOf, kotlin.random.Random(forYouSeed xor server.id.hashCode().toLong()), session.notInterested())
+    }
+
+    /** Whether this profile said "Not interested" in [item] (its page's button). */
+    suspend fun isNotInterested(item: PlexItem): Boolean = item.guid?.let { it in session.notInterested() } ?: false
+
+    private val _hiddenThisRun = kotlinx.coroutines.flow.MutableStateFlow<Set<String>>(emptySet())
+    /** Guids hidden with "Not interested" since the app started, so For You can drop them at once. */
+    val hiddenThisRun: kotlinx.coroutines.flow.StateFlow<Set<String>> = _hiddenThisRun
+
+    /** Hides [item] from this profile's For You page, or brings it back. */
+    suspend fun setNotInterested(item: PlexItem, hidden: Boolean) {
+        val guid = item.guid ?: return
+        _hiddenThisRun.value = if (hidden) _hiddenThisRun.value + guid else _hiddenThisRun.value - guid
+        session.setNotInterested(guid, hidden)
+    }
+
+    private suspend fun taste(server: ActiveServer, historySections: List<String>, candidateSections: List<String>): Taste? {
         val cacheKey = "${server.id}|${server.token.hashCode()}"
-        recommendedCache[cacheKey]?.let { (at, items) -> if (System.currentTimeMillis() - at < 30 * 60_000L) return items }
+        tasteCache[cacheKey]?.let { (at, taste) -> if (System.currentTimeMillis() - at < 30 * 60_000L) return taste }
         val (history, unwatched) = coroutineScope {
-            val history = historySections.map { key ->
-                async { runCatching { sectionItems(server, key, 0, 40, "lastViewedAt:desc").metadata }.getOrDefault(emptyList()) }
+            // The latest watches, and the most watched (an old favourite may not be recent).
+            val history = historySections.flatMap { key ->
+                listOf("lastViewedAt:desc" to 60, "viewCount:desc" to 30).map { (sort, size) ->
+                    async { key to runCatching { sectionItems(server, key, 0, size, sort).metadata }.getOrDefault(emptyList()) }
+                }
             }
             val unwatched = candidateSections.map { key ->
                 async { runCatching { sectionItems(server, key, 0, 5000, "addedAt:desc", unwatched = true).metadata }.getOrDefault(emptyList()) }
             }
-            history.flatMap { it.await() } to unwatched.flatMap { it.await() }
+            history.map { it.await() } to unwatched.flatMap { it.await() }
         }
-        // The same film can sit in two libraries (a Blu-Ray copy): its most recent watch counts once.
-        val seeds = history.filter { it.lastViewedAt != null && (it.viewCount ?: 0) > 0 }
-            .sortedByDescending { it.lastViewedAt }
-            .distinctBy { it.guid ?: it.ratingKey }
-            .take(30)
-        if (seeds.size < 3) return emptyList()
-        val seen = seeds.mapNotNull { it.guid }.toSet()
-        val weight = seeds.mapIndexed { i, seed ->
-            seed to (1.0 / (1 + i * 0.12)) * (1 + ((seed.viewCount ?: 1) - 1).coerceAtMost(3) * 0.1)
+        val watched = history.flatMap { it.second }
+        val replayable = history.filter { it.first in candidateSections }.flatMap { it.second }.map { it.ratingKey }.toSet()
+        val latest = watched.filter { it.lastViewedAt != null && (it.viewCount ?: 0) > 0 }
+            .sortedByDescending { it.lastViewedAt }.distinctBy { it.guid ?: it.ratingKey }.take(Taste.SIMILAR_SEEDS)
+        val similarOf = coroutineScope {
+            latest.map { seed -> async { seed.ratingKey to similar(server, seed.ratingKey) } }.map { it.await() }.toMap()
         }
-        val total = weight.sumOf { it.second }
-        val genres = HashMap<String, Double>()
-        val directors = HashMap<String, Double>()
-        val cast = HashMap<String, Double>()
-        for ((seed, w) in weight) {
-            seed.genres.forEach { genres.merge(it.tag, w / total, Double::plus) }
-            seed.directors.forEach { directors.merge(it.tag, w, Double::plus) }
-            seed.roles.take(3).forEach { cast.merge(it.tag, w, Double::plus) }
-        }
-        // Plex's own "similar" lists for the ten latest watches. They can be way off (a 1989
-        // martial-arts film listed Toy Story 5), so a match only counts fully when it shares a
-        // genre with the film that listed it.
-        val similar = HashMap<String, Double>()
-        coroutineScope {
-            weight.take(10).map { (seed, w) ->
-                async {
-                    val seedGenres = seed.genres.map { it.tag }.toSet()
-                    runCatching { server.container("/library/metadata/${seed.ratingKey}/similar", "count" to 20).metadata }
-                        .getOrDefault(emptyList())
-                        .map { it to if (it.genres.any { g -> g.tag in seedGenres }) w else w * 0.2 }
-                }
-            }.flatMap { it.await() }
-        }.forEach { (item, w) -> item.guid?.let { similar.merge(it, w, Double::plus) } }
-
-        val picks = unwatched
-            .filter { (it.viewOffset ?: 0) <= 0 && it.guid !in seen }
-            .distinctBy { it.guid ?: it.ratingKey }
-            .map { movie ->
-                val genreFit = if (movie.genres.isEmpty()) 0.0 else movie.genres.sumOf { genres[it.tag] ?: 0.0 } / movie.genres.size
-                val directorFit = movie.directors.sumOf { directors[it.tag] ?: 0.0 }.coerceAtMost(1.0)
-                val castFit = movie.roles.take(3).sumOf { cast[it.tag] ?: 0.0 }.coerceAtMost(2.0)
-                val quality = ((movie.audienceRating ?: movie.rating ?: 6.0) / 10).coerceIn(0.0, 1.0)
-                // Weighed so the profile's own taste leads and Plex's similar lists only help: the next
-                // Hunger Games (same director, cast and genres) should beat a stray similar match.
-                val score = 2.0 * (similar[movie.guid] ?: 0.0).coerceAtMost(1.5) + 5.0 * genreFit + 1.5 * directorFit +
-                    0.8 * castFit + 0.5 * quality
-                movie to score
-            }
-            .filter { (_, score) -> score > 2.5 }
-            .sortedByDescending { it.second }
-            .take(20)
-            .map { it.first }
-        recommendedCache[cacheKey] = System.currentTimeMillis() to picks
-        return picks
+        val taste = Taste.build(watched, replayable, unwatched, similarOf) ?: return null
+        tasteCache[cacheKey] = System.currentTimeMillis() to taste
+        return taste
     }
+
+    // ---- coming soon (Plex's online catalogue, not the server) ----
 
     private var comingSoonCache: Pair<Long, List<PlexItem>>? = null
     /** "server id|guid" -> (when checked, on the server). */

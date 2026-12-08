@@ -104,6 +104,7 @@ fun NavigationDrawerScope.SideMenu(
 
         MenuItem(Destination.Search.asEntry(), currentSection, currentFocus, onSelect)
         MenuItem(Destination.Home.asEntry(), currentSection, currentFocus, onSelect)
+        MenuItem(Destination.ForYou.asEntry(), currentSection, currentFocus, onSelect)
         MenuItem(Destination.Together.asEntry(), currentSection, currentFocus, onSelect)
 
         // One entry per Plex library (Blu-Ray, Movies, TV Shows...), straight from the server.

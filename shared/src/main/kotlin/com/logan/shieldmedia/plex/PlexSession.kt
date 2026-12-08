@@ -85,6 +85,19 @@ class PlexSession(
         val TmdbKey = stringPreferencesKey("tmdb_key")
     }
 
+    /** Each profile's "Not interested" movies (Plex guids), kept on this device; for For You. */
+    private fun notInterestedKey(profile: String?) = androidx.datastore.preferences.core.stringSetPreferencesKey("not_interested:${profile.orEmpty()}")
+
+    suspend fun notInterested(): Set<String> = store.data.first().let { it[notInterestedKey(it[Keys.ProfileName])].orEmpty() }
+
+    suspend fun setNotInterested(guid: String, hidden: Boolean) {
+        store.edit { prefs ->
+            val key = notInterestedKey(prefs[Keys.ProfileName])
+            val now = prefs[key].orEmpty()
+            prefs[key] = if (hidden) now + guid else now - guid
+        }
+    }
+
     suspend fun tmdbKey(): String? = store.data.first()[Keys.TmdbKey]?.trim()?.takeIf { it.isNotEmpty() }
 
     suspend fun setTmdbKey(key: String) {

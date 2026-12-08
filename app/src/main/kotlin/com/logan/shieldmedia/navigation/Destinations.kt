@@ -10,6 +10,7 @@ fun Destination.asEntry() = MenuEntry(route, label, icon)
 
 enum class Destination(val route: String, val label: String, @DrawableRes val icon: Int) {
     Home("home", "Home", ShieldIcons.Home),
+    ForYou("for_you", "For You", ShieldIcons.Sparkles),
     LiveTv("live", "Live TV", ShieldIcons.Live),
     IptvVod("iptv_vod", "Movies & Series", ShieldIcons.Vod),
     Search("search", "Search", ShieldIcons.Search),
