@@ -82,7 +82,25 @@ internal fun PlexItem.playerTitle(): String = when (type) {
 }
 
 /** Card caption pieces: (title, subtitle). Episodes lead with the show name. */
-internal fun PlexItem.cardText(): Pair<String, String?> = when (type) {
+/** A movie from Plex's online catalogue that isn't on the server (Home's New & Coming Soon). */
+internal val PlexItem.isUpcoming: Boolean get() = ratingKey.startsWith(com.logan.shieldmedia.plex.UPCOMING_PREFIX)
+
+/** When an [isUpcoming] movie comes out: "Dec 16" ("Mar 11, 2027" after this year), or "Out Nov 25" once it has. */
+internal fun PlexItem.releaseLabel(): String? {
+    val date = originallyAvailableAt?.let { runCatching { java.time.LocalDate.parse(it) }.getOrNull() } ?: return null
+    val today = java.time.LocalDate.now()
+    val pattern = if (date.year == today.year) "MMM d" else "MMM d, yyyy"
+    val day = date.format(java.time.format.DateTimeFormatter.ofPattern(pattern, java.util.Locale.getDefault()))
+    return if (date.isAfter(today)) day else "Out $day"
+}
+
+/** The strip across an [isUpcoming] poster: "OUT NOW" (highlighted) once released, else "DEC 16". */
+internal fun PlexItem.upcomingRibbon(): Pair<String, Boolean>? {
+    val label = releaseLabel() ?: return null
+    return if (label.startsWith("Out ")) "OUT NOW" to true else label.substringBefore(',').uppercase() to false
+}
+
+internal fun PlexItem.cardText(): Pair<String, String?> = if (isUpcoming) title to (studio ?: releaseLabel()) else when (type) {
     "episode" -> (grandparentTitle ?: title) to listOfNotNull(episodeLabel, title).joinToString(" · ")
     "season" -> (parentTitle ?: title) to title
     "movie" -> {
@@ -107,7 +125,9 @@ internal fun formatTimestamp(ms: Long): String {
 }
 
 /** "2019 · 2h 14m · 🍅 92% · 🍿 85%" — the quiet facts line under a title. */
-internal fun PlexItem.factsLine(): String = (
+internal fun PlexItem.factsLine(): String = if (isUpcoming) {
+    listOfNotNull(releaseLabel()?.let { if (it.startsWith("Out ")) it else "Coming $it" }, studio, contentRating).joinToString("  ·  ")
+} else (
     listOfNotNull(
         if (type == "episode") listOfNotNull(episodeLabel, originallyAvailableAt?.take(4)).joinToString(" · ") else year?.toString(),
         duration?.takeIf { type != "show" }?.let(::formatDuration),

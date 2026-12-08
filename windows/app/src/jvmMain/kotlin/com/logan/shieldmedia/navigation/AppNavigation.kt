@@ -32,6 +32,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import com.logan.shieldmedia.iptv.ui.LiveSession
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.isBackPressed
@@ -102,7 +105,6 @@ private const val IPTV_SOURCES_ROUTE = "iptv/sources"
 private const val IPTV_ADD_ROUTE = "iptv/add"
 private const val VOD_DETAILS_ROUTE = "iptv/vod/details"
 private const val VOD_PLAY_ROUTE = "vod_play?kind={kind}&id={id}&ext={ext}&title={title}&series={series}&seriesTitle={seriesTitle}&fromStart={fromStart}"
-private const val LIVE_ROUTE = "live?playlist={playlist}&filter={filter}&channel={channel}"
 private const val DOWNLOAD_PLAY_ROUTE = "download_play?id={id}"
 
 typealias PlayHandler = (uri: String, title: String, startMs: Long) -> Unit
@@ -141,7 +143,10 @@ fun AppNavigation(container: AppContainer) {
     ) {
         ReminderHost(
             repo = container.iptv,
-            onWatch = { r -> rootNav.navigate("live?playlist=${r.playlistId}&filter=all&channel=${r.channelId}") },
+            onWatch = { r ->
+                rootNav.popBackStack(MAIN_ROUTE, inclusive = false)
+                LiveSession.open(r.playlistId, ChannelFilter.All, r.channelId)
+            },
         ) {
             CompositionLocalProvider(LocalWatchTogether provides container.together) {
                 RootGraph(
@@ -200,194 +205,178 @@ private fun RootGraph(
             if (key != null && !container.together.playerOpen) rootNav.navigate("plex_play/$key?fromStart=false")
         }
     }
-    NavHost(
-        navController = rootNav,
-        startDestination = MAIN_ROUTE,
-        enterTransition = { fadeIn(tween(200)) },
-        exitTransition = { fadeOut(tween(150)) },
-    ) {
-        composable(MAIN_ROUTE) {
-            MainScaffold(
-                container = container,
-                onPlay = { uri, title, startMs ->
-                    rootNav.navigate("player?uri=${enc(uri)}&title=${enc(title)}&start=$startMs")
-                },
-                // Catch-up: the provider sees the same user agent as its live streams.
-                onPlayArchive = { uri, title, userAgent ->
-                    rootNav.navigate("player?uri=${enc(uri)}&title=${enc(title)}&ua=${enc(userAgent)}")
-                },
-                onPlexSignIn = { rootNav.navigate(PLEX_SIGN_IN_ROUTE) },
-                onPlexProfiles = { rootNav.navigate(PLEX_PROFILES_ROUTE) },
-                onOpenVault = { target -> rootNav.navigate(target) },
-                onPlayPlex = { ratingKey, fromStart -> rootNav.navigate("plex_play/$ratingKey?fromStart=$fromStart") },
-                onPlayVod = { r ->
-                    rootNav.navigate(
-                        "vod_play?kind=${r.kind}&id=${enc(r.id)}&ext=${enc(r.extension)}&title=${enc(r.title)}" +
-                            "&series=${enc(r.seriesId)}&seriesTitle=${enc(r.seriesTitle)}&fromStart=${r.fromStart}",
-                    )
-                },
-                onPlayLive = { channel, filter ->
-                    rootNav.navigate("live?playlist=${channel.playlistId}&filter=${enc(filter.key)}&channel=${channel.id}")
-                },
-                onPlayDownload = { d -> rootNav.navigate("download_play?id=${enc(d.id)}") },
-            )
-        }
-        composable(DOWNLOAD_PLAY_ROUTE, arguments = listOf(navArgument("id") { type = NavType.StringType; defaultValue = "" })) { entry ->
-            DownloadPlayRoute(container, entry.str("id").orEmpty(), onExit = { rootNav.popBackStack() })
-        }
-        composable(
-            VOD_PLAY_ROUTE,
-            arguments = listOf("kind", "id", "ext", "title", "series", "seriesTitle").map { name ->
-                navArgument(name) { type = NavType.StringType; defaultValue = "" }
-            } + navArgument("fromStart") { type = NavType.BoolType; defaultValue = false },
-        ) { entry ->
-            VodPlayRoute(
-                container = container,
-                request = VodPlayRequest(
-                    kind = entry.str("kind").orEmpty(),
-                    id = entry.str("id").orEmpty(),
-                    extension = entry.str("ext").orEmpty(),
-                    title = entry.str("title").orEmpty(),
-                    seriesId = entry.str("series")?.ifEmpty { null },
-                    seriesTitle = entry.str("seriesTitle")?.ifEmpty { null },
-                    fromStart = entry.bool("fromStart"),
-                ),
-                onExit = { rootNav.popBackStack() },
-            )
-        }
-        composable(
-            LIVE_ROUTE,
-            arguments = listOf(
-                navArgument("playlist") { type = NavType.LongType },
-                navArgument("filter") { type = NavType.StringType; defaultValue = "all" },
-                navArgument("channel") { type = NavType.LongType },
-            ),
-        ) { entry ->
-            LiveRoute(
-                repo = container.iptv,
-                settingsRepository = container.settings,
-                playlistId = entry.long("playlist"),
-                filter = ChannelFilter.fromKey(entry.str("filter")),
-                channelId = entry.long("channel"),
-                onExit = { rootNav.popBackStack() },
-            )
-        }
-        composable(
-            PLAYER_ROUTE,
-            arguments = listOf(
-                navArgument("uri") { type = NavType.StringType },
-                navArgument("title") { type = NavType.StringType; defaultValue = "" },
-                navArgument("start") { type = NavType.LongType; defaultValue = 0L },
-                navArgument("ua") { type = NavType.StringType; defaultValue = "" },
-            ),
-        ) { entry ->
-            PlayerRoute(
-                uri = entry.str("uri").orEmpty(),
-                title = entry.str("title").orEmpty(),
-                startMs = entry.long("start"),
-                userAgent = entry.str("ua")?.ifEmpty { null },
-                settingsRepository = container.settings,
-                onExit = { rootNav.popBackStack() },
-            )
-        }
-        composable(
-            PLEX_PLAY_ROUTE,
-            arguments = listOf(
-                navArgument("ratingKey") { type = NavType.StringType },
-                navArgument("fromStart") { type = NavType.BoolType; defaultValue = false },
-                navArgument("theater") { type = NavType.BoolType; defaultValue = false },
-            ),
-        ) { entry ->
-            PlexPlayRoute(
-                container = container,
-                ratingKey = entry.str("ratingKey").orEmpty(),
-                fromStart = entry.bool("fromStart"),
-                onExit = { rootNav.popBackStack() },
-                theater = entry.bool("theater"),
-            )
-        }
-        // Blu-Ray pre-show: narration, then the film in theater mode (it replaces this screen).
-        composable(
-            FEATURE_ROUTE,
-            arguments = listOf(
-                navArgument("ratingKey") { type = NavType.StringType },
-                navArgument("fromStart") { type = NavType.BoolType; defaultValue = false },
-            ),
-            enterTransition = { fadeIn(tween(700)) },
-            exitTransition = { fadeOut(tween(300)) },
-        ) { entry ->
-            val ratingKey = entry.str("ratingKey").orEmpty()
-            val fromStart = entry.bool("fromStart")
-            PlexGate(container.plexSession, container.plexLibrary, onSignIn = { rootNav.navigate(PLEX_SIGN_IN_ROUTE) }) { env ->
-                FeatureIntroScreen(
-                    env = env,
-                    ratingKey = ratingKey,
-                    onStart = {
-                        rootNav.navigate("plex_play/$ratingKey?fromStart=$fromStart&theater=true") {
-                            popUpTo(FEATURE_ROUTE) { inclusive = true }
-                        }
+    Box(Modifier.fillMaxSize().onGloballyPositioned { LiveSession.layerOrigin = it.positionInRoot() }) {
+        NavHost(
+            navController = rootNav,
+            startDestination = MAIN_ROUTE,
+            enterTransition = { fadeIn(tween(200)) },
+            exitTransition = { fadeOut(tween(150)) },
+        ) {
+            composable(MAIN_ROUTE) {
+                MainScaffold(
+                    container = container,
+                    onPlay = { uri, title, startMs ->
+                        rootNav.navigate("player?uri=${enc(uri)}&title=${enc(title)}&start=$startMs")
                     },
-                    onCancel = { rootNav.popBackStack() },
+                    // Catch-up: the provider sees the same user agent as its live streams.
+                    onPlayArchive = { uri, title, userAgent ->
+                        rootNav.navigate("player?uri=${enc(uri)}&title=${enc(title)}&ua=${enc(userAgent)}")
+                    },
+                    onPlexSignIn = { rootNav.navigate(PLEX_SIGN_IN_ROUTE) },
+                    onPlexProfiles = { rootNav.navigate(PLEX_PROFILES_ROUTE) },
+                    onOpenVault = { target -> rootNav.navigate(target) },
+                    onPlayPlex = { ratingKey, fromStart -> rootNav.navigate("plex_play/$ratingKey?fromStart=$fromStart") },
+                    onPlayVod = { r ->
+                        rootNav.navigate(
+                            "vod_play?kind=${r.kind}&id=${enc(r.id)}&ext=${enc(r.extension)}&title=${enc(r.title)}" +
+                                "&series=${enc(r.seriesId)}&seriesTitle=${enc(r.seriesTitle)}&fromStart=${r.fromStart}",
+                        )
+                    },
+                    onPlayLive = { channel, filter -> LiveSession.open(channel.playlistId, filter, channel.id) },
+                    onPlayDownload = { d -> rootNav.navigate("download_play?id=${enc(d.id)}") },
                 )
             }
-        }
-        // Premium libraries (Blu-Ray) run full window, outside the sidebar, with their own intro.
-        composable(
-            VAULT_ROUTE,
-            arguments = listOf(
-                navArgument("key") { type = NavType.StringType },
-                navArgument("title") { type = NavType.StringType; defaultValue = "" },
-            ),
-            enterTransition = { fadeIn(tween(400)) },
-            exitTransition = { fadeOut(tween(200)) },
-        ) { entry ->
-            val key = entry.str("key").orEmpty()
-            val title = entry.str("title").orEmpty()
-            PlexGate(container.plexSession, container.plexLibrary, onSignIn = { rootNav.navigate(PLEX_SIGN_IN_ROUTE) }) { env ->
-                PlexVaultScreen(
-                    env = env,
-                    sectionKey = key,
-                    title = title,
-                    onOpen = { rootNav.navigate("vault_item/${it.ratingKey}") },
+            composable(DOWNLOAD_PLAY_ROUTE, arguments = listOf(navArgument("id") { type = NavType.StringType; defaultValue = "" })) { entry ->
+                DownloadPlayRoute(container, entry.str("id").orEmpty(), onExit = { rootNav.popBackStack() })
+            }
+            composable(
+                VOD_PLAY_ROUTE,
+                arguments = listOf("kind", "id", "ext", "title", "series", "seriesTitle").map { name ->
+                    navArgument(name) { type = NavType.StringType; defaultValue = "" }
+                } + navArgument("fromStart") { type = NavType.BoolType; defaultValue = false },
+            ) { entry ->
+                VodPlayRoute(
+                    container = container,
+                    request = VodPlayRequest(
+                        kind = entry.str("kind").orEmpty(),
+                        id = entry.str("id").orEmpty(),
+                        extension = entry.str("ext").orEmpty(),
+                        title = entry.str("title").orEmpty(),
+                        seriesId = entry.str("series")?.ifEmpty { null },
+                        seriesTitle = entry.str("seriesTitle")?.ifEmpty { null },
+                        fromStart = entry.bool("fromStart"),
+                    ),
                     onExit = { rootNav.popBackStack() },
                 )
             }
-        }
-        composable(VAULT_ITEM_ROUTE, arguments = listOf(navArgument("ratingKey") { type = NavType.StringType })) { entry ->
-            val ratingKey = entry.str("ratingKey").orEmpty()
-            VaultMusicEffect() // still in the vault: keep the music going
-            PlexGate(container.plexSession, container.plexLibrary, onSignIn = { rootNav.navigate(PLEX_SIGN_IN_ROUTE) }) { env ->
-                val playFeature: (String, Boolean) -> Unit = { key, fromStart -> rootNav.navigate("feature/$key?fromStart=$fromStart") }
-                // Films get the Blu-Ray page (the back of the case); anything else, the regular one.
-                com.logan.shieldmedia.plex.ui.BluRayDetailsScreen(
-                    env,
-                    ratingKey,
-                    onPlay = playFeature,
-                    fallback = {
-                        PlexDetailsScreen(
-                            env,
-                            ratingKey,
-                            container.downloads,
-                            onOpen = { rootNav.navigate("vault_item/${it.ratingKey}") },
-                            onPlay = playFeature,
-                        )
-                    },
+            composable(
+                PLAYER_ROUTE,
+                arguments = listOf(
+                    navArgument("uri") { type = NavType.StringType },
+                    navArgument("title") { type = NavType.StringType; defaultValue = "" },
+                    navArgument("start") { type = NavType.LongType; defaultValue = 0L },
+                    navArgument("ua") { type = NavType.StringType; defaultValue = "" },
+                ),
+            ) { entry ->
+                PlayerRoute(
+                    uri = entry.str("uri").orEmpty(),
+                    title = entry.str("title").orEmpty(),
+                    startMs = entry.long("start"),
+                    userAgent = entry.str("ua")?.ifEmpty { null },
+                    settingsRepository = container.settings,
+                    onExit = { rootNav.popBackStack() },
+                )
+            }
+            composable(
+                PLEX_PLAY_ROUTE,
+                arguments = listOf(
+                    navArgument("ratingKey") { type = NavType.StringType },
+                    navArgument("fromStart") { type = NavType.BoolType; defaultValue = false },
+                    navArgument("theater") { type = NavType.BoolType; defaultValue = false },
+                ),
+            ) { entry ->
+                PlexPlayRoute(
+                    container = container,
+                    ratingKey = entry.str("ratingKey").orEmpty(),
+                    fromStart = entry.bool("fromStart"),
+                    onExit = { rootNav.popBackStack() },
+                    theater = entry.bool("theater"),
+                )
+            }
+            // Blu-Ray pre-show: narration, then the film in theater mode (it replaces this screen).
+            composable(
+                FEATURE_ROUTE,
+                arguments = listOf(
+                    navArgument("ratingKey") { type = NavType.StringType },
+                    navArgument("fromStart") { type = NavType.BoolType; defaultValue = false },
+                ),
+                enterTransition = { fadeIn(tween(700)) },
+                exitTransition = { fadeOut(tween(300)) },
+            ) { entry ->
+                val ratingKey = entry.str("ratingKey").orEmpty()
+                val fromStart = entry.bool("fromStart")
+                PlexGate(container.plexSession, container.plexLibrary, onSignIn = { rootNav.navigate(PLEX_SIGN_IN_ROUTE) }) { env ->
+                    FeatureIntroScreen(
+                        env = env,
+                        ratingKey = ratingKey,
+                        onStart = {
+                            rootNav.navigate("plex_play/$ratingKey?fromStart=$fromStart&theater=true") {
+                                popUpTo(FEATURE_ROUTE) { inclusive = true }
+                            }
+                        },
+                        onCancel = { rootNav.popBackStack() },
+                    )
+                }
+            }
+            // Premium libraries (Blu-Ray) run full window, outside the sidebar, with their own intro.
+            composable(
+                VAULT_ROUTE,
+                arguments = listOf(
+                    navArgument("key") { type = NavType.StringType },
+                    navArgument("title") { type = NavType.StringType; defaultValue = "" },
+                ),
+                enterTransition = { fadeIn(tween(400)) },
+                exitTransition = { fadeOut(tween(200)) },
+            ) { entry ->
+                val key = entry.str("key").orEmpty()
+                val title = entry.str("title").orEmpty()
+                PlexGate(container.plexSession, container.plexLibrary, onSignIn = { rootNav.navigate(PLEX_SIGN_IN_ROUTE) }) { env ->
+                    PlexVaultScreen(
+                        env = env,
+                        sectionKey = key,
+                        title = title,
+                        onOpen = { rootNav.navigate("vault_item/${it.ratingKey}") },
+                        onExit = { rootNav.popBackStack() },
+                    )
+                }
+            }
+            composable(VAULT_ITEM_ROUTE, arguments = listOf(navArgument("ratingKey") { type = NavType.StringType })) { entry ->
+                val ratingKey = entry.str("ratingKey").orEmpty()
+                VaultMusicEffect() // still in the vault: keep the music going
+                PlexGate(container.plexSession, container.plexLibrary, onSignIn = { rootNav.navigate(PLEX_SIGN_IN_ROUTE) }) { env ->
+                    val playFeature: (String, Boolean) -> Unit = { key, fromStart -> rootNav.navigate("feature/$key?fromStart=$fromStart") }
+                    // Films get the Blu-Ray page (the back of the case); anything else, the regular one.
+                    com.logan.shieldmedia.plex.ui.BluRayDetailsScreen(
+                        env,
+                        ratingKey,
+                        onPlay = playFeature,
+                        fallback = {
+                            PlexDetailsScreen(
+                                env,
+                                ratingKey,
+                                container.downloads,
+                                onOpen = { rootNav.navigate("vault_item/${it.ratingKey}") },
+                                onPlay = playFeature,
+                            )
+                        },
+                    )
+                }
+            }
+            composable(PLEX_PROFILES_ROUTE) {
+                PlexProfilesScreen(container.plexSession, onDone = {
+                    onProfilePicked()
+                    rootNav.popBackStack()
+                })
+            }
+            composable(PLEX_SIGN_IN_ROUTE) {
+                PlexSignInScreen(
+                    session = container.plexSession,
+                    onDone = { rootNav.popBackStack() },
+                    onBack = { rootNav.popBackStack() },
                 )
             }
         }
-        composable(PLEX_PROFILES_ROUTE) {
-            PlexProfilesScreen(container.plexSession, onDone = {
-                onProfilePicked()
-                rootNav.popBackStack()
-            })
-        }
-        composable(PLEX_SIGN_IN_ROUTE) {
-            PlexSignInScreen(
-                session = container.plexSession,
-                onDone = { rootNav.popBackStack() },
-                onBack = { rootNav.popBackStack() },
-            )
-        }
+        LiveLayer(container, rootNav)
     }
 }
 
@@ -519,7 +508,7 @@ private fun MainScaffold(
                         .map { it.homeMajorTitles }
                         .collectAsState(initial = null)
                     // Waits for the setting, so Home doesn't load one way and then the other.
-                    majorOnly?.let { major -> plex { env -> PlexHomeScreen(env, onOpen = openItem, onPlay = onPlayPlex, majorOnly = major) } }
+                    majorOnly?.let { major -> plex { env -> PlexHomeScreen(env, onOpen = openItem, onPlay = onPlayPlex, majorOnly = major, onPlayUrl = { uri, title -> onPlay(uri, title, 0L) }) } }
                 }
                 composable(
                     LIBRARY_ROUTE,
@@ -610,5 +599,27 @@ private fun NavController.showSection(target: String) {
     navigate(target) {
         popUpTo(graph.id) { inclusive = true }
         launchSingleTop = true
+    }
+}
+
+/** Live TV over everything (LiveSession): full screen, or shrunk into the guide's window. */
+@Composable
+private fun LiveLayer(container: AppContainer, rootNav: androidx.navigation.NavHostController) {
+    val request = LiveSession.request ?: return
+    // Anything else opened over the app (a film, catch-up, sign-in) ends live TV.
+    val entry by rootNav.currentBackStackEntryAsState()
+    val route = entry?.destination?.route
+    LaunchedEffect(route) { if (route != null && route != MAIN_ROUTE) LiveSession.close() }
+    androidx.compose.runtime.key(request.playlistId) {
+        LiveRoute(
+            repo = container.iptv,
+            settingsRepository = container.settings,
+            playlistId = request.playlistId,
+            filter = request.filter,
+            channelId = request.channelId,
+            tuneSeq = request.seq,
+            minimized = LiveSession.minimized,
+            onExit = LiveSession::leaveFullScreen,
+        )
     }
 }

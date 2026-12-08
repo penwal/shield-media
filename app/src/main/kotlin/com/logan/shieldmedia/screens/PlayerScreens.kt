@@ -92,6 +92,8 @@ fun LiveRoute(
     filter: ChannelFilter,
     channelId: Long,
     onExit: () -> Unit,
+    tuneSeq: Int = 0,
+    minimized: Boolean = false,
 ) {
     val config by produceState<PlaybackConfig?>(initialValue = null) {
         val s = settingsRepository.playerSettings.first()
@@ -106,9 +108,9 @@ fun LiveRoute(
     }
     val loaded = config
     if (loaded == null) {
-        Box(Modifier.fillMaxSize().background(Color.Black))
+        if (!minimized) Box(Modifier.fillMaxSize().background(Color.Black))
     } else {
-        LivePlayerScreen(repo, playlistId, filter, channelId, loaded, onExit)
+        LivePlayerScreen(repo, playlistId, filter, channelId, loaded, onExit, tuneSeq = tuneSeq, minimized = minimized)
     }
 }
 

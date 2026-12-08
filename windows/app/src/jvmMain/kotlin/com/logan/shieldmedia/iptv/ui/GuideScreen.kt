@@ -10,6 +10,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -25,6 +26,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -49,6 +51,8 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -105,9 +109,15 @@ fun LiveGuideScreen(
     val vm = viewModel(key = "guide") { GuideViewModel(repo) }
     val channels = vm.channels
 
-    // The preview carries on only straight after leaving full screen, and stops on leaving the guide.
-    LaunchedEffect(Unit) { LivePreview.item?.let { if (it.isStale()) LivePreview.item = null } }
-    DisposableEffect(Unit) { onDispose { LivePreview.item = null } }
+    // Back from full-screen live TV shrinks it into the guide's window; leaving the guide ends it.
+    DisposableEffect(Unit) {
+        LiveSession.guideShowing = true
+        onDispose {
+            LiveSession.guideShowing = false
+            LiveSession.slot = null
+            if (LiveSession.minimized) LiveSession.close()
+        }
+    }
 
     when {
         channels == null -> Column(Modifier.fillMaxSize().padding(top = 200.dp)) { SkeletonRow(landscape = true) }
@@ -141,12 +151,21 @@ private fun Guide(vm: GuideViewModel, channels: List<Channel>, onPlay: LivePlayH
 
     LaunchedEffect(Unit) {
         if (vm.windowStart + WINDOW_MS < System.currentTimeMillis()) vm.jumpToNow()
-        // Back from full screen: the guide opens on the channel that was playing.
-        LivePreview.item?.let { p ->
-            channels.indexOfFirst { it.id == p.channel.id }.takeIf { it >= 0 }?.let { vm.focusAt(it, System.currentTimeMillis()) }
+        withFrameNanos { }
+        runCatching { gridFocus.requestFocus() }
+    }
+    // Back from full screen: the guide takes the keys again, on the channel that's playing.
+    LaunchedEffect(LiveSession.minimized) {
+        if (!LiveSession.minimized) return@LaunchedEffect
+        LiveSession.playing?.let { p ->
+            channels.indexOfFirst { it.id == p.id }.takeIf { it >= 0 }?.let { vm.focusAt(it, System.currentTimeMillis()) }
         }
         withFrameNanos { }
         runCatching { gridFocus.requestFocus() }
+    }
+    // The picture is a native window that would sit over side panels and search: it steps aside.
+    LaunchedEffect(groupPanel, programMenu, pinPrompt, searchOpen) {
+        LiveSession.slotHidden = groupPanel || programMenu || pinPrompt != null || searchOpen
     }
     // Clock tick for the now-line and "live" states.
     LaunchedEffect(Unit) {
@@ -166,20 +185,19 @@ private fun Guide(vm: GuideViewModel, channels: List<Channel>, onPlay: LivePlayH
     LaunchedEffect(firstVisible, vm.windowStart, channels) {
         vm.ensurePrograms((firstVisible - 6)..(firstVisible + 30))
     }
-    // With the preview window up, clicking another channel plays it there; clicking the channel
-    // that's in it (or the window) goes full screen. Without one, it goes straight to full screen.
+    // With live TV in the guide's window, clicking another channel plays it there; clicking the
+    // channel that's playing goes full screen. Otherwise it goes straight to full screen.
     fun watchLive(ch: Channel, filter: ChannelFilter = vm.filter, fullScreen: Boolean = false) {
-        val preview = LivePreview.item
-        if (!fullScreen && preview != null && preview.channel.id != ch.id) {
-            LivePreview.item = preview.copy(channel = ch, filter = filter)
-        } else {
-            LivePreview.item = null
-            onPlay(ch, filter)
+        val inWindow = LiveSession.request != null && LiveSession.minimized
+        when {
+            inWindow && !fullScreen && LiveSession.playing?.id != ch.id -> LiveSession.change(ch.playlistId, filter, ch.id)
+            inWindow -> LiveSession.open(ch.playlistId, filter, ch.id)
+            else -> onPlay(ch, filter)
         }
     }
 
     fun watchArchive(uri: String, title: String) {
-        LivePreview.item = null
+        LiveSession.close()
         onPlayArchive(uri, title)
     }
 
@@ -214,7 +232,7 @@ private fun Guide(vm: GuideViewModel, channels: List<Channel>, onPlay: LivePlayH
         },
     ) {
         Column(Modifier.fillMaxSize()) {
-            GuideHeader(vm, now, gridFocused, onPreviewClick = { p -> watchLive(p.channel, p.filter, fullScreen = true) })
+            GuideHeader(vm, now, gridFocused, onFullScreen = { LiveSession.playing?.let { watchLive(it, fullScreen = true) } })
             Row(
                 Modifier.fillMaxWidth().padding(start = Spacing.ScreenH, end = 24.dp, top = 4.dp, bottom = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -445,15 +463,16 @@ private fun Guide(vm: GuideViewModel, channels: List<Channel>, onPlay: LivePlayH
 
 /** The focused programme in detail, like the top of TiviMate's guide. */
 @Composable
-private fun GuideHeader(vm: GuideViewModel, now: Long, gridFocused: Boolean, onPreviewClick: (LivePreview.Item) -> Unit) {
+private fun GuideHeader(vm: GuideViewModel, now: Long, gridFocused: Boolean, onFullScreen: () -> Unit) {
     val channel = vm.focusedChannel()
     val program = vm.focusedProgram()?.takeIf { it.title.isNotEmpty() }
-    val preview = LivePreview.item
+    val live = LiveSession.request != null
+    val playing = LiveSession.playing
     Row(
         Modifier
             .fillMaxWidth()
-            .height(if (preview != null) 176.dp else 150.dp)
-            .padding(start = Spacing.ScreenH, end = 32.dp, top = if (preview != null) 20.dp else 28.dp),
+            .height(if (live) 176.dp else 150.dp)
+            .padding(start = Spacing.ScreenH, end = 32.dp, top = if (live) 16.dp else 28.dp),
     ) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(
@@ -511,14 +530,48 @@ private fun GuideHeader(vm: GuideViewModel, now: Long, gridFocused: Boolean, onP
             color = ShieldColors.OnSurface,
             modifier = Modifier.padding(start = 24.dp),
         )
-        if (preview != null) {
+        if (live) {
             Spacer(Modifier.width(20.dp))
-            LivePreviewWindow(
-                item = preview,
-                hint = if (gridFocused && channel?.id == preview.channel.id) "Enter for full screen" else null,
-                onClick = { onPreviewClick(preview) },
-                modifier = Modifier.height(148.dp),
-            )
+            // The live player draws itself over this spot (LiveSession).
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Box(
+                    Modifier
+                        .height(128.dp)
+                        .aspectRatio(16f / 9f)
+                        .background(Color.Black, RoundedCornerShape(6.dp))
+                        .onGloballyPositioned { LiveSession.slot = it.boundsInRoot() },
+                )
+                val interaction = remember { MutableInteractionSource() }
+                val hovered by interaction.collectIsHoveredAsState()
+                Row(
+                    Modifier
+                        .width(228.dp)
+                        .hoverable(interaction)
+                        .shieldClickable(interaction, onFullScreen),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        playing?.let { "${it.number}  ${it.name}" }.orEmpty(),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = ShieldColors.OnSurfaceMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text(
+                        if (gridFocused && channel?.id == playing?.id) "Enter: full screen" else "Full screen",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (hovered) ShieldColors.OnSurface else ShieldColors.Accent,
+                    )
+                    androidx.compose.material3.Icon(
+                        Icons.Filled.Fullscreen,
+                        contentDescription = null,
+                        tint = if (hovered) ShieldColors.OnSurface else ShieldColors.Accent,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+            }
         }
     }
 }

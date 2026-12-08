@@ -88,6 +88,9 @@ class PlexDetailsViewModel(private val env: PlexEnv, private val ratingKey: Stri
     /** For shows: the episode "Play" should start (first in-progress or unwatched). */
     var nextEpisode by mutableStateOf<PlexItem?>(null)
         private set
+    /** Rating keys on the server's Continue Watching row (in progress, or a show's up-next episode). */
+    var continueWatching by mutableStateOf<Set<String>>(emptySet())
+        private set
     val focus = FocusMemory()
     private var seasonJob: Job? = null
 
@@ -96,6 +99,9 @@ class PlexDetailsViewModel(private val env: PlexEnv, private val ratingKey: Stri
     }
 
     fun load() = viewModelScope.launch {
+        launch {
+            env.library.continueWatching(env.server)?.items?.map { it.ratingKey }?.toSet()?.let { continueWatching = it }
+        }
         runCatching {
             val loaded = env.library.item(env.server, ratingKey) ?: error("This item is no longer on the server.")
             // A season opens as its show, with that season selected.
@@ -141,6 +147,7 @@ class PlexDetailsViewModel(private val env: PlexEnv, private val ratingKey: Stri
         val shown = (_item.value as? Loadable.Ready)?.value
         if (shown?.ratingKey == item.ratingKey) _item.value = Loadable.Ready(shown.copy(viewOffset = null))
         if (nextEpisode?.ratingKey == item.ratingKey) nextEpisode = nextEpisode?.copy(viewOffset = null)
+        continueWatching = continueWatching - item.ratingKey
         focus.forget()
         viewModelScope.launch {
             runCatching { env.library.removeFromContinueWatching(env.server, item) }
@@ -279,6 +286,9 @@ private fun DetailsHero(env: PlexEnv, item: PlexItem, vm: PlexDetailsViewModel, 
                     onClick = { env.play(playable, fromStart = true, onPlay) },
                     modifier = Modifier.focusMemory(vm.focus, "restart"),
                 )
+            }
+            // Also for an episode Plex lists as up next (the next one after a finished season).
+            if (playable != null && (resumeAt != null || playable.ratingKey in vm.continueWatching)) {
                 SecondaryButton(
                     text = "Remove from Continue Watching",
                     icon = Icons.Filled.Close,

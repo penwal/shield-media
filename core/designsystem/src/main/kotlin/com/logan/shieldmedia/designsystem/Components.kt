@@ -38,6 +38,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -144,6 +145,9 @@ fun PosterCard(
     subtitle: String? = null,
     progress: Float? = null,
     badge: String? = null,
+    /** A strip across the bottom of the poster (Coming Soon's "OUT NOW" or "DEC 16"); [ribbonHighlight] fills it with the accent. */
+    ribbon: String? = null,
+    ribbonHighlight: Boolean = false,
     width: Dp = 136.dp,
     focusModifier: Modifier = Modifier,
     onFocused: () -> Unit = {},
@@ -159,9 +163,27 @@ fun PosterCard(
         ) {
             ImageOrTitle(imageUrl, title)
             ProgressAndBadge(progress, badge)
+            if (ribbon != null) PosterRibbon(ribbon, ribbonHighlight)
         }
         CardCaption(title, subtitle)
     }
+}
+
+@Composable
+private fun BoxScope.PosterRibbon(text: String, highlight: Boolean) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.labelMedium,
+        fontWeight = FontWeight.Bold,
+        color = if (highlight) ShieldColors.OnAccent else Color.White,
+        textAlign = TextAlign.Center,
+        maxLines = 1,
+        modifier = Modifier
+            .align(Alignment.BottomCenter)
+            .fillMaxWidth()
+            .background(if (highlight) ShieldColors.Accent else Color.Black.copy(alpha = 0.72f))
+            .padding(vertical = 5.dp),
+    )
 }
 
 /** 16:9 thumbnail for episodes, continue watching and channels. */

@@ -146,6 +146,8 @@ data class PlexItem(
     val ratingImage: String? = null,
     val studio: String? = null,
     val originallyAvailableAt: String? = null,
+    /** A trailer (clip) in Plex's online catalogue: the film it's for, "plex://movie/<id>". */
+    val primaryGuid: String? = null,
     /** When it was added to the library (epoch seconds). */
     val addedAt: Long? = null,
     /** Which library it's from (hubs that mix libraries, like Continue Watching, include it). */
@@ -157,6 +159,8 @@ data class PlexItem(
     @SerialName("Role") val roles: List<PlexRole> = emptyList(),
     @SerialName("Media") val media: List<PlexMedia> = emptyList(),
     @SerialName("Image") val images: List<PlexImage> = emptyList(),
+    /** Every studio behind a title (Plex's online catalogue lists them all; [studio] is the main one). */
+    @SerialName("Studio") val studios: List<PlexTag> = emptyList(),
     @SerialName("Marker") val markers: List<PlexMarker> = emptyList(),
     /** Every score the server has (IMDb, TMDB, Rotten Tomatoes...), on single-item requests. */
     @SerialName("Rating") val ratings: List<PlexRating> = emptyList(),

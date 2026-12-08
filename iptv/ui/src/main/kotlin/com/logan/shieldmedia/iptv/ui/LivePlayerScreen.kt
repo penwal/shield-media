@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -132,6 +133,10 @@ fun LivePlayerScreen(
     startChannelId: Long,
     config: PlaybackConfig,
     onExit: () -> Unit,
+    /** Changes with each new [startChannelId] for the same player (LiveSession). */
+    tuneSeq: Int = 0,
+    /** Shrunk into the guide's window (LiveSession): just the picture, no controls or keys. */
+    minimized: Boolean = false,
 ) {
     val context = LocalContext.current
     val audioDelay = remember { AudioDelay() }
@@ -277,14 +282,26 @@ fun LivePlayerScreen(
         }
     }
 
+    // The channel list for this filter; null until it's loaded.
+    var listFilter by remember { mutableStateOf<ChannelFilter?>(null) }
     LaunchedEffect(playlistId, filter) {
         val list = repo.channels(playlistId, filter)
+        val playingId = channels.getOrNull(index)?.id
         channels = list
+        listFilter = filter
         val start = list.indexOfFirst { it.id == startChannelId }.coerceAtLeast(0)
-        tune(start)
+        // Another group in the guide, same channel: it carries on.
+        if (list.getOrNull(start)?.id == playingId) index = start else tune(start)
         val ids = list.mapNotNull { it.epgId }
         val t = System.currentTimeMillis()
         nowNext.putAll(repo.programs(playlistId, ids, t, t + 6 * 60 * 60_000L))
+    }
+
+    // Another channel picked in the guide (the list effect above handles a new filter).
+    LaunchedEffect(tuneSeq) {
+        if (listFilter != filter) return@LaunchedEffect
+        val i = channels.indexOfFirst { it.id == startChannelId }
+        if (i >= 0 && i != index) tune(i)
     }
 
     DisposableEffect(player) {
@@ -337,11 +354,17 @@ fun LivePlayerScreen(
     }
 
     val lifecycleOwner = LocalLifecycleOwner.current
+    val isMinimized by androidx.compose.runtime.rememberUpdatedState(minimized)
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_STOP) {
-                timeshifted = true
-                player.pause()
+                // Full screen pauses (and keeps recording); the guide's window just ends.
+                if (isMinimized) {
+                    LiveSession.close()
+                } else {
+                    timeshifted = true
+                    player.pause()
+                }
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -368,24 +391,27 @@ fun LivePlayerScreen(
             delay(15_000)
         }
     }
-    LaunchedEffect(overlay) {
-        if (overlay == LiveOverlay.None) {
+    LaunchedEffect(overlay, minimized) {
+        if (overlay == LiveOverlay.None && !minimized) {
             withFrameNanos { }
             runCatching { rootFocus.requestFocus() }
         }
     }
-
-    BackHandler {
-        if (overlay != LiveOverlay.None) {
+    LaunchedEffect(minimized) {
+        if (minimized) {
             overlay = LiveOverlay.None
+            numberEntry = ""
         } else {
-            // The channel carries on in the guide's preview window (LivePreview).
-            LivePreview.item = channels.getOrNull(index)?.takeIf { failed == null }?.let { LivePreview.Item(it, filter, config.userAgent) }
-            onExit()
+            showBanner()
         }
     }
 
+    BackHandler(enabled = !minimized) {
+        if (overlay != LiveOverlay.None) overlay = LiveOverlay.None else onExit()
+    }
+
     val current = channels.getOrNull(index)
+    LaunchedEffect(current) { LiveSession.playing = current }
     val programs = current?.epgId?.let { nowNext[it] }.orEmpty()
     val onNow = programs.firstOrNull { it.isAiring(now) }
     val upNext = programs.firstOrNull { it.start >= (onNow?.stop ?: now) }
@@ -415,12 +441,24 @@ fun LivePlayerScreen(
     }
     LaunchedEffect(covered) { player.volume = if (covered) 0f else 1f }
 
+    // Full screen, or in the guide's window (off to the side while a panel covers that).
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val slot = LiveSession.slot.takeIf { !LiveSession.slotHidden }
+    val placement = when {
+        !minimized -> Modifier.fillMaxSize()
+        slot != null -> with(density) {
+            val origin = LiveSession.layerOrigin
+            Modifier
+                .offset { androidx.compose.ui.unit.IntOffset((slot.left - origin.x).toInt(), (slot.top - origin.y).toInt()) }
+                .size(slot.width.toDp(), slot.height.toDp())
+        }
+        else -> Modifier.offset { androidx.compose.ui.unit.IntOffset(-10_000, -10_000) }.size(160.dp, 90.dp)
+    }
     Box(
-        Modifier
-            .fillMaxSize()
+        placement
             .background(Color.Black)
             .onPreviewKeyEvent { event ->
-                if (overlay != LiveOverlay.None) return@onPreviewKeyEvent false
+                if (minimized || overlay != LiveOverlay.None) return@onPreviewKeyEvent false
                 val isCenter = event.key == Key.DirectionCenter || event.key == Key.Enter
                 if (isCenter) {
                     if (event.type == KeyEventType.KeyDown && event.nativeKeyEvent.repeatCount == 1) {
@@ -475,12 +513,12 @@ fun LivePlayerScreen(
                 }
             }
             .focusRequester(rootFocus)
-            .focusable(),
+            .focusable(enabled = !minimized),
     ) {
         // During a covered break the picture keeps playing (muted) as a small preview; the cover
         // leaves a window over exactly this spot (CommercialBreaks.kt).
         Box(
-            if (covered && current != null) {
+            if (covered && current != null && !minimized) {
                 Modifier
                     .align(Alignment.BottomEnd)
                     .padding(end = PreviewMargin, bottom = PreviewMargin)
@@ -501,11 +539,23 @@ fun LivePlayerScreen(
             )
         }
 
-        AnimatedVisibility(visible = covered && current != null, enter = fadeIn(tween(350)), exit = fadeOut(tween(700))) {
+        AnimatedVisibility(visible = covered && current != null && !minimized, enter = fadeIn(tween(350)), exit = fadeOut(tween(700))) {
             current?.let { CommercialCover(it, onNow?.title) }
         }
+        if (minimized && covered) {
+            Text(
+                "Commercial",
+                style = MaterialTheme.typography.labelMedium,
+                color = Color.White,
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(8.dp)
+                    .background(Color.Black.copy(alpha = 0.7f), RoundedCornerShape(4.dp))
+                    .padding(horizontal = 6.dp, vertical = 2.dp),
+            )
+        }
         AnimatedVisibility(
-            visible = hintVisible && inBreak,
+            visible = hintVisible && inBreak && !minimized,
             enter = fadeIn(tween(200)),
             exit = fadeOut(tween(300)),
             modifier = Modifier.align(Alignment.TopCenter).padding(top = 40.dp),
@@ -513,7 +563,9 @@ fun LivePlayerScreen(
             NotCommercialHint()
         }
 
-        if (buffering && failed == null && current != null) {
+        if (buffering && failed == null && current != null && minimized) {
+            Spinner(Modifier.align(Alignment.Center))
+        } else if (buffering && failed == null && current != null) {
             Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
                 AsyncImage(current.logo, contentDescription = null, contentScale = ContentScale.Fit, modifier = Modifier.size(160.dp, 90.dp))
                 Spinner(Modifier.padding(top = 20.dp))
@@ -521,15 +573,15 @@ fun LivePlayerScreen(
         }
         failed?.let {
             Text(
-                it,
-                style = MaterialTheme.typography.titleMedium,
+                if (minimized) "Not available" else it,
+                style = if (minimized) MaterialTheme.typography.labelMedium else MaterialTheme.typography.titleMedium,
                 color = ShieldColors.OnSurfaceMuted,
                 modifier = Modifier.align(Alignment.Center).background(ShieldColors.Surface, RoundedCornerShape(12.dp)).padding(24.dp),
             )
         }
 
         AnimatedVisibility(
-            visible = bannerVisible && current != null && overlay == LiveOverlay.None,
+            visible = bannerVisible && current != null && overlay == LiveOverlay.None && !minimized,
             enter = slideInVertically(tween(220)) { it / 4 } + fadeIn(tween(200)),
             exit = slideOutVertically(tween(160)) { it / 4 } + fadeOut(tween(150)),
             modifier = Modifier.align(Alignment.BottomCenter),
@@ -541,7 +593,7 @@ fun LivePlayerScreen(
             }
         }
 
-        if (numberEntry.isNotEmpty()) {
+        if (numberEntry.isNotEmpty() && !minimized) {
             Text(
                 numberEntry,
                 fontSize = 56.sp,

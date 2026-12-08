@@ -1,5 +1,6 @@
 package com.logan.shieldmedia.plex
 
+import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import java.util.concurrent.ConcurrentHashMap
@@ -156,6 +157,125 @@ class PlexLibrary(private val session: PlexSession) {
         }
     }
 
+    // ---- coming soon (Plex's online catalogue, not the server) ----
+
+    private var comingSoonCache: Pair<Long, List<PlexItem>>? = null
+    /** "server id|guid" -> (when checked, on the server). */
+    private val onServerCache = ConcurrentHashMap<String, Pair<Long, Boolean>>()
+
+    /**
+     * Home's "New & Coming Soon": major-studio movies out in the last six weeks that [server]
+     * doesn't have yet, and those coming out in the next month: the 15 nearest today, in date
+     * order (the oldest releases and the furthest off drop first). From Plex's online
+     * catalogue, so they have no server ratingKey: theirs starts with [UPCOMING_PREFIX] (see
+     * [upcomingTrailerUrl]). Their [PlexItem.studio] is the major studio behind them.
+     */
+    suspend fun comingSoon(server: ActiveServer): List<PlexItem> {
+        val today = java.time.LocalDate.now().toString()
+        val films = majorFilmsAroundNow()
+        val missing = coroutineScope {
+            films.map { film -> async { film.takeIf { (it.originallyAvailableAt ?: "") > today || !isOnServer(server, it.guid) } } }
+                .mapNotNull { it.await() }
+        }
+        val now = java.time.LocalDate.now().toEpochDay()
+        fun PlexItem.day() = originallyAvailableAt?.let { runCatching { java.time.LocalDate.parse(it).toEpochDay() }.getOrNull() } ?: now
+        return missing.sortedBy { kotlin.math.abs(it.day() - now) }.take(COMING_SOON_MAX).sortedBy { it.day() }
+    }
+
+    /** Whether any library on [server] has the film with this Plex [guid] (checked again after half an hour). */
+    private suspend fun isOnServer(server: ActiveServer, guid: String?): Boolean {
+        guid ?: return false
+        val key = "${server.id}|$guid"
+        onServerCache[key]?.let { (at, has) -> if (System.currentTimeMillis() - at < 30 * 60_000L) return has }
+        val has = runCatching { server.container("/library/all", "type" to 1, "guid" to guid).size > 0 }.getOrElse { return false }
+        onServerCache[key] = System.currentTimeMillis() to has
+        return has
+    }
+
+    /**
+     * Major-studio movies released in the last six weeks or coming in the next month, in date
+     * order, from Plex's online catalogue: its Coming Soon, Highly Anticipated and most-watchlisted
+     * lists, this year's best, new family films, and the films behind its trailer lists. Kept for
+     * a few hours.
+     */
+    private suspend fun majorFilmsAroundNow(): List<PlexItem> {
+        comingSoonCache?.let { (at, items) -> if (System.currentTimeMillis() - at < COMING_SOON_TTL_MS) return items }
+        val token = session.accountToken() ?: return emptyList()
+        val now = java.time.LocalDate.now()
+        val from = now.minusWeeks(6)
+        val until = now.plusMonths(1)
+        suspend fun hub(name: String, size: Int): List<PlexItem> = runCatching {
+            val url = "https://discover.provider.plex.tv/hubs/sections/home/$name".toHttpUrl().newBuilder()
+                .addQueryParameter("X-Plex-Container-Start", "0")
+                .addQueryParameter("X-Plex-Container-Size", size.toString())
+                .build()
+            http.get(url, session.clientInfo, token, MediaContainerResponse.serializer()).container.metadata
+        }.getOrDefault(emptyList())
+        val candidates = coroutineScope {
+            listOf(
+                "coming-soon" to 100, "highly-anticipated-movies" to 60, "top_watchlisted" to 100,
+                "best-movies-of-2026" to 100, "recently-released-family" to 100, "trending-plex" to 100,
+                "blockbuster-trailers" to 60, "trending-trailers" to 60, "recently-released-trailers" to 100,
+            ).map { (name, size) -> async { hub(name, size) } }.flatMap { it.await() }
+        }
+            // A trailer stands for its film (primaryGuid plex://movie/<its ratingKey>).
+            .mapNotNull { item ->
+                when (item.type) {
+                    "movie" -> item.ratingKey.takeIf { it.isNotEmpty() }
+                    "clip" -> item.primaryGuid?.takeIf { it.startsWith("plex://movie/") }?.substringAfterLast('/')
+                    else -> null
+                }
+            }
+            .distinct()
+        // The lists only name a film's main production company; the full entries name them all
+        // (Jumanji: Matt Tolmach Productions, Seven Bucks, Columbia Pictures...).
+        val full = coroutineScope {
+            candidates.chunked(20).map { chunk ->
+                async {
+                    runCatching {
+                        val url = "https://metadata.provider.plex.tv/library/metadata/${chunk.joinToString(",")}".toHttpUrl()
+                        http.get(url, session.clientInfo, token, MediaContainerResponse.serializer()).container.metadata
+                    }.getOrDefault(emptyList())
+                }
+            }.flatMap { it.await() }
+        }
+        val items = full
+            .filter { item ->
+                val date = item.originallyAvailableAt?.let { runCatching { java.time.LocalDate.parse(it) }.getOrNull() }
+                item.type == "movie" && date != null && !date.isBefore(from) && date.isBefore(until)
+            }
+            .distinctBy { it.ratingKey }
+            .mapNotNull { item ->
+                val major = item.studios.map { it.tag }.plus(listOfNotNull(item.studio)).firstOrNull(::isMajorStudio) ?: return@mapNotNull null
+                item.copy(ratingKey = UPCOMING_PREFIX + item.ratingKey, studio = major)
+            }
+            .sortedBy { it.originallyAvailableAt }
+        if (items.isNotEmpty()) comingSoonCache = System.currentTimeMillis() to items
+        return items
+    }
+
+    /**
+     * The sharpest trailer of a [comingSoon] movie (the main one first), streamed from Plex's
+     * trailer service. Null if it has none yet.
+     */
+    suspend fun upcomingTrailerUrl(item: PlexItem): String? {
+        val id = item.ratingKey.removePrefix(UPCOMING_PREFIX).takeIf { item.ratingKey.startsWith(UPCOMING_PREFIX) } ?: return null
+        val token = session.accountToken() ?: return null
+        val extras = runCatching {
+            val url = "https://metadata.provider.plex.tv/library/metadata/$id/extras".toHttpUrl()
+            http.get(url, session.clientInfo, token, MediaContainerResponse.serializer()).container.metadata
+        }.getOrNull() ?: return null
+        val trailers = extras.filter { it.subtype == "trailer" }.ifEmpty { extras }
+        val best = trailers.withIndex()
+            .flatMap { (i, t) -> t.media.mapNotNull { m -> m.parts.firstOrNull()?.let { p -> Triple(i, m, p) } } }
+            .maxWithOrNull(compareBy({ it.second.width ?: 0 }, { -it.first }, { it.second.bitrate ?: 0 }))
+            ?: return null
+        return "https://metadata.provider.plex.tv${best.third.key}".toHttpUrl().newBuilder()
+            .addQueryParameter("X-Plex-Token", token)
+            .build()
+            .toString()
+    }
+
     private fun String?.isRottenTomatoes() = this?.startsWith("rottentomatoes://") == true
     private fun PlexItem.hasRottenTomatoes() = ratingImage.isRottenTomatoes() || audienceRatingImage.isRottenTomatoes()
 
@@ -250,14 +370,16 @@ class PlexLibrary(private val session: PlexSession) {
     }
 
     /**
-     * Drops an in-progress title from Continue Watching and forgets where it was stopped, so it
-     * just says Play again. Plex's own remove action keeps the position, so the position is
-     * cleared too, without changing whether it counts as watched: a rewatch stays watched.
+     * Drops a title from Continue Watching: an in-progress one, or the next episode of a show
+     * Plex lists as up next. An in-progress title also forgets where it was stopped, so it just
+     * says Play again. Plex's own remove action keeps the position, so the position is cleared
+     * too, without changing whether it counts as watched: a rewatch stays watched.
      */
     suspend fun removeFromContinueWatching(server: ActiveServer, item: PlexItem) {
         runCatching {
             http.send(server.url("/actions/removeFromContinueWatching", "ratingKey" to item.ratingKey), session.clientInfo, server.token, method = "PUT")
         }
+        if ((item.viewOffset ?: 0) <= 0) return
         if ((item.viewCount ?: 0) > 0) markWatched(server, item.ratingKey) else markUnwatched(server, item.ratingKey)
     }
 
@@ -316,4 +438,28 @@ class PlexLibrary(private val session: PlexSession) {
     /** Direct-play URL for a media part: the original file, untouched. */
     fun directPlayUrl(server: ActiveServer, part: PlexPart): String =
         server.url(part.key, "X-Plex-Token" to server.token).toString()
+}
+
+/** ratingKey prefix of [PlexLibrary.comingSoon] movies: from Plex's online catalogue, not the server. */
+const val UPCOMING_PREFIX = "upcoming:"
+
+private const val COMING_SOON_MAX = 15
+private const val COMING_SOON_TTL_MS = 6 * 60 * 60 * 1000L
+
+/** The big studios and their labels (Disney, Warner Bros., Universal, Sony, Paramount, Lionsgate, Amazon MGM). */
+private val MAJOR_STUDIOS = listOf(
+    "walt disney", "disney animation", "marvel studios", "lucasfilm", "pixar", "20th century", "searchlight pictures",
+    "warner bros", "new line cinema", "dc studios", "legendary pictures",
+    "universal pictures", "illumination", "dreamworks animation", "focus features", "amblin", "blumhouse",
+    "columbia pictures", "sony pictures", "tristar", "screen gems",
+    "paramount pictures", "paramount animation", "nickelodeon movies",
+    "lionsgate", "summit entertainment",
+    "metro-goldwyn-mayer", "amazon mgm", "united artists",
+)
+
+/** Their direct-to-video and TV arms, which aren't the big releases this is about. */
+private val NOT_THEATRICAL = listOf("warner bros. animation", "home entertainment", "television")
+
+internal fun isMajorStudio(name: String): Boolean = name.lowercase().let { n ->
+    MAJOR_STUDIOS.any { it in n } && NOT_THEATRICAL.none { it in n }
 }

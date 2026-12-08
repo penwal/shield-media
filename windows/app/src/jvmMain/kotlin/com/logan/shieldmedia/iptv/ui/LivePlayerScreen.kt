@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -132,6 +133,10 @@ fun LivePlayerScreen(
     startChannelId: Long,
     config: PlaybackConfig,
     onExit: () -> Unit,
+    /** Changes with each new [startChannelId] for the same player (LiveSession). */
+    tuneSeq: Int = 0,
+    /** Shrunk into the guide's window (LiveSession): just the picture, no controls or keys. */
+    minimized: Boolean = false,
 ) {
     val player = remember { MpvPlayer(config.mpvOptions(live = true), rtxUpscale = config.rtxUpscaling) }
     val window = LocalWindowControls.current
@@ -181,11 +186,8 @@ fun LivePlayerScreen(
         controlsVisible = true
     }
 
-    /** Back to the guide, where the channel carries on in the preview window (LivePreview). */
-    fun exitToGuide() {
-        LivePreview.item = channels.getOrNull(index)?.takeIf { failed == null }?.let { LivePreview.Item(it, filter, config.userAgent) }
-        onExit()
-    }
+    /** Back to the guide, where the channel carries on in its window (LiveSession). */
+    fun exitToGuide() = onExit()
 
     /** Back to live: the newest of the stream, with the usual start buffer. */
     fun goLive() {
@@ -244,14 +246,26 @@ fun LivePlayerScreen(
         showControls()
     }
 
+    // The channel list for this filter; null until it's loaded.
+    var listFilter by remember { mutableStateOf<ChannelFilter?>(null) }
     LaunchedEffect(playlistId, filter) {
         val list = repo.channels(playlistId, filter)
+        val playingId = channels.getOrNull(index)?.id
         channels = list
+        listFilter = filter
         val start = list.indexOfFirst { it.id == startChannelId }.coerceAtLeast(0)
-        tune(start)
+        // Another group in the guide, same channel: it carries on.
+        if (list.getOrNull(start)?.id == playingId) index = start else tune(start)
         val ids = list.mapNotNull { it.epgId }
         val t = System.currentTimeMillis()
         nowNext.putAll(repo.programs(playlistId, ids, t, t + 6 * 60 * 60_000L))
+    }
+
+    // Another channel picked in the guide (the list effect above handles a new filter).
+    LaunchedEffect(tuneSeq) {
+        if (listFilter != filter) return@LaunchedEffect
+        val i = channels.indexOfFirst { it.id == startChannelId }
+        if (i >= 0 && i != index) tune(i)
     }
 
     // mpv lets go of the video window when the screen leaves (VideoSurface), then it's freed.
@@ -292,12 +306,21 @@ fun LivePlayerScreen(
     }
 
     // Leaving live TV puts the window back how it was, so full screen never outlives the video.
+    val wasFullscreen = remember { window.isFullscreen }
     DisposableEffect(window) {
-        val wasFullscreen = window.isFullscreen
         onDispose { if (!wasFullscreen && window.isFullscreen) window.setFullscreen(false) }
     }
+    LaunchedEffect(minimized) {
+        if (minimized) {
+            overlay = LiveOverlay.None
+            numberEntry = ""
+            if (!wasFullscreen && window.isFullscreen) window.setFullscreen(false)
+        } else {
+            showControls()
+        }
+    }
 
-    BackHandler {
+    BackHandler(enabled = !minimized) {
         when {
             overlay != LiveOverlay.None -> overlay = LiveOverlay.None
             else -> exitToGuide()
@@ -305,6 +328,7 @@ fun LivePlayerScreen(
     }
 
     val current = channels.getOrNull(index)
+    LaunchedEffect(current) { LiveSession.playing = current }
     val programs = current?.epgId?.let { nowNext[it] }.orEmpty()
     val onNow = programs.firstOrNull { it.isAiring(now) }
     val upNext = programs.firstOrNull { it.start >= (onNow?.stop ?: now) }
@@ -323,8 +347,8 @@ fun LivePlayerScreen(
     val covered = breakAds.isNotEmpty() && !peeking && failed == null && current != null
     LaunchedEffect(muted, covered) { player.setProperty("mute", if (muted || covered) "yes" else "no") }
     val density = androidx.compose.ui.platform.LocalDensity.current
-    LaunchedEffect(covered, overlaySize) {
-        val margins = if (covered) with(density) { previewMargins(overlaySize) } else null
+    LaunchedEffect(covered, overlaySize, minimized) {
+        val margins = if (covered && !minimized) with(density) { previewMargins(overlaySize) } else null
         listOf("left", "right", "top", "bottom").forEachIndexed { i, side ->
             player.setProperty("video-margin-ratio-$side", "%.4f".format(java.util.Locale.ROOT, margins?.get(i) ?: 0.0))
         }
@@ -373,11 +397,24 @@ fun LivePlayerScreen(
         }
     }
 
-    Box(Modifier.fillMaxSize().background(Color.Black)) {
+    // Full screen, or in the guide's window (off to the side while a panel covers that: the
+    // picture is a native window, and nothing can be drawn over it).
+    val slot = LiveSession.slot.takeIf { !LiveSession.slotHidden }
+    val placement = when {
+        !minimized -> Modifier.fillMaxSize()
+        slot != null -> with(density) {
+            val origin = LiveSession.layerOrigin
+            Modifier
+                .offset { androidx.compose.ui.unit.IntOffset((slot.left - origin.x).toInt(), (slot.top - origin.y).toInt()) }
+                .size(slot.width.toDp(), slot.height.toDp())
+        }
+        else -> Modifier.offset { androidx.compose.ui.unit.IntOffset(-10_000, -10_000) }.size(160.dp, 90.dp)
+    }
+    Box(placement.background(Color.Black)) {
         VideoSurface(player, Modifier.fillMaxSize())
     }
 
-    VideoOverlay(onKeyEvent = ::onKey) {
+    if (!minimized) VideoOverlay(onKeyEvent = ::onKey) {
         Box(
             Modifier
                 .fillMaxSize()
