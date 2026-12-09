@@ -91,18 +91,23 @@ internal fun livePlacement(minimized: Boolean): Modifier {
             layout(p.width, p.height) { p.place(-10_000, -10_000) }
         }
     }
+    // The player is exactly the picture's size and place at every step. (Laid out full screen
+    // with the picture inside, the TV's video surface blanked the whole screen around it.)
+    fun from(fullW: Int, fullH: Int) = slot?.translate(-origin.x, -origin.y) ?: Rect(0f, 0f, fullW.toFloat(), fullH.toFloat())
     return Modifier.layout { measurable, constraints ->
-        val fullW = constraints.maxWidth
-        val fullH = constraints.maxHeight
-        val t = zoom.value
-        val from = slot?.translate(-origin.x, -origin.y) ?: Rect(0f, 0f, fullW.toFloat(), fullH.toFloat())
-        val w = lerp(from.width, fullW.toFloat(), t).roundToInt().coerceAtLeast(1)
-        val h = lerp(from.height, fullH.toFloat(), t).roundToInt().coerceAtLeast(1)
-        val x = lerp(from.left, 0f, t).roundToInt()
-        val y = lerp(from.top, 0f, t).roundToInt()
-        val p = measurable.measure(Constraints.fixed(w, h))
-        layout(fullW, fullH) { p.place(x, y) }
-    }
+            val fullW = constraints.maxWidth
+            val fullH = constraints.maxHeight
+            val t = zoom.value
+            val r = from(fullW, fullH)
+            val w = lerp(r.width, fullW.toFloat(), t).roundToInt().coerceAtLeast(1)
+            val h = lerp(r.height, fullH.toFloat(), t).roundToInt().coerceAtLeast(1)
+            val p = measurable.measure(Constraints.fixed(w, h))
+            layout(w, h) {
+                val x = lerp(r.left, 0f, t).roundToInt()
+                val y = lerp(r.top, 0f, t).roundToInt()
+                p.place(x, y)
+            }
+        }
 }
 
 private fun lerp(a: Float, b: Float, t: Float) = a + (b - a) * t

@@ -51,6 +51,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
@@ -446,6 +447,9 @@ fun LivePlayerScreen(
     val placement = livePlacement(minimized)
     Box(
         placement
+            // The video surface "punches a hole" through everything drawn before it, as far as
+            // its clip goes: unclipped, the whole guide went black around the window.
+            .clipToBounds()
             .background(Color.Black)
             .onPreviewKeyEvent { event ->
                 if (minimized || overlay != LiveOverlay.None) return@onPreviewKeyEvent false

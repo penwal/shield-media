@@ -6,6 +6,8 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -47,6 +49,9 @@ import com.logan.shieldmedia.designsystem.ShieldIcon
 
 private val OpenWidth = 300.dp
 private val ItemShape = RoundedCornerShape(50)
+// Compact enough that the whole menu fits a TV screen with a few libraries; more scroll.
+private val ItemHeight = 44.dp
+private val SectionHeight = 28.dp
 
 /**
  * The app's navigation menu. Closed, it's a quiet icon rail. Open, it's a solid panel with the
@@ -97,26 +102,28 @@ fun NavigationDrawerScope.SideMenu(
                     )
                 }
             }
-            .padding(horizontal = 14.dp, vertical = 22.dp),
+            .padding(horizontal = 14.dp, vertical = 18.dp),
     ) {
         Brand(open)
-        Spacer(Modifier.height(18.dp))
+        Spacer(Modifier.height(10.dp))
 
-        MenuItem(Destination.Search.asEntry(), currentSection, currentFocus, onSelect)
-        MenuItem(Destination.Home.asEntry(), currentSection, currentFocus, onSelect)
-        MenuItem(Destination.ForYou.asEntry(), currentSection, currentFocus, onSelect)
-        MenuItem(Destination.Together.asEntry(), currentSection, currentFocus, onSelect)
+        // Scrolls if it doesn't fit (lots of libraries), so the account rows below never get
+        // squeezed on top of each other.
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+            MenuItem(Destination.Search.asEntry(), currentSection, currentFocus, onSelect)
+            MenuItem(Destination.Home.asEntry(), currentSection, currentFocus, onSelect)
+            MenuItem(Destination.ForYou.asEntry(), currentSection, currentFocus, onSelect)
+            MenuItem(Destination.Together.asEntry(), currentSection, currentFocus, onSelect)
 
-        // One entry per Plex library (Blu-Ray, Movies, TV Shows...), straight from the server.
-        if (libraries.isNotEmpty()) {
-            Section(open, "Library")
-            libraries.forEach { MenuItem(it, currentSection, currentFocus, onSelect) }
+            // One entry per Plex library (Blu-Ray, Movies, TV Shows...), straight from the server.
+            if (libraries.isNotEmpty()) {
+                Section(open, "Library")
+                libraries.forEach { MenuItem(it, currentSection, currentFocus, onSelect) }
+            }
+
+            Section(open, "Live TV")
+            MenuItem(Destination.LiveTv.asEntry(), currentSection, currentFocus, onSelect)
         }
-
-        Section(open, "Live TV")
-        MenuItem(Destination.LiveTv.asEntry(), currentSection, currentFocus, onSelect)
-
-        Spacer(Modifier.weight(1f))
         Section(open, "Account")
         ProfileItem(profileName, profileImage, onProfile)
         MenuItem(Destination.Settings.asEntry(), currentSection, currentFocus, onSelect)
@@ -152,16 +159,16 @@ private fun Brand(open: Boolean) {
 private fun ColumnScope.Section(open: Boolean, title: String?) {
     // Closed rail: a short hairline divider between groups. Open: a small caps label.
     if (title == null) return
-    Box(Modifier.height(34.dp).padding(start = 18.dp), contentAlignment = Alignment.BottomStart) {
+    Box(Modifier.height(SectionHeight).padding(start = 18.dp), contentAlignment = Alignment.BottomStart) {
         if (open) {
             Text(
                 title.uppercase(),
                 style = MaterialTheme.typography.labelSmall,
                 color = ShieldColors.OnSurfaceFaint,
-                modifier = Modifier.padding(bottom = 8.dp),
+                modifier = Modifier.padding(bottom = 6.dp),
             )
         } else {
-            Box(Modifier.padding(bottom = 12.dp).size(width = 20.dp, height = 1.dp).background(ShieldColors.Hairline))
+            Box(Modifier.padding(bottom = 10.dp).size(width = 20.dp, height = 1.dp).background(ShieldColors.Hairline))
         }
     }
 }
@@ -179,6 +186,7 @@ private fun NavigationDrawerScope.MenuItem(
         selected = selected,
         onClick = { onSelect(dest) },
         modifier = Modifier
+            .height(ItemHeight)
             .then(if (selected) Modifier.focusRequester(currentFocus) else Modifier)
             // Current section: a small gold dot just outside the pill.
             .drawBehind {
@@ -201,6 +209,7 @@ private fun NavigationDrawerScope.ProfileItem(name: String?, image: String?, onC
     NavigationDrawerItem(
         selected = false,
         onClick = onClick,
+        modifier = Modifier.height(ItemHeight),
         shape = NavigationDrawerItemDefaults.shape(ItemShape),
         scale = NavigationDrawerItemDefaults.scale(focusedScale = 1.03f),
         colors = menuColors(),
