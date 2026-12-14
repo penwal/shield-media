@@ -1,6 +1,6 @@
 # Plex Reforged for Samsung TVs
 
-The Plex Reforged TV app for Samsung smart TVs from 2023 or newer (Tizen 7 and up). It looks and works like the Android TV version.
+The Plex Reforged TV app for Samsung smart TVs from 2022 or newer (Tizen 6.5 and up). It looks and works like the Android TV version.
 
 This version is new. It has been tested on a PC with a stand-in for the TV's video player, and not yet on every TV model. If something doesn't work on yours, please [open an issue](https://github.com/penwal/shield-media/issues) with your TV's model.
 

@@ -3,19 +3,23 @@
 import { execFileSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
-import puppeteer from 'puppeteer-core';
+import { pathToFileURL } from 'node:url';
 import { mock } from './mock.mjs';
 
 const root = join(import.meta.dirname, '..');
 const dev = join(root, process.env.BUILD || 'dist/dev'); // BUILD=dist/shell tests the real build
 const pages = join(root, 'dist/pages');
-const video = join(root, 'dist/test.mp4');
+// To test an old TV's browser: CHROME=<Chromium 85's chrome.exe> PUPPETEER=<folder of puppeteer-core 5.2.1>.
+// Plain Chromium builds have no H.264, so they get a WebM.
+const old = process.env.PUPPETEER;
+const puppeteer = (await import(old ? pathToFileURL(join(old, 'cjs-entry-core.js')) : 'puppeteer-core')).default;
+const video = join(root, old ? 'dist/test.webm' : 'dist/test.mp4');
 const shots = join(root, 'dist/shots');
 const only = process.argv[2];
 const CHROME = process.env.CHROME || 'C:/Program Files/Google/Chrome/Application/chrome.exe';
 
 if (!existsSync(video)) {
-  execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=1280x720:rate=24:duration=120', '-f', 'lavfi', '-i', 'sine=frequency=300:duration=120', '-c:v', 'libx264', '-preset', 'veryfast', '-b:v', '600k', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-movflags', '+faststart', video]);
+  execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=1280x720:rate=24:duration=120', '-f', 'lavfi', '-i', 'sine=frequency=300:duration=120', ...(old ? ['-c:v', 'libvpx', '-deadline', 'realtime', '-cpu-used', '8', '-b:v', '800k', '-c:a', 'libopus'] : ['-c:v', 'libx264', '-preset', 'veryfast', '-b:v', '600k', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-movflags', '+faststart']), video]);
 }
 if (!only) rmSync(shots, { recursive: true, force: true });
 mkdirSync(shots, { recursive: true });
@@ -23,6 +27,7 @@ rmSync(pages, { recursive: true, force: true });
 cpSync(join(dev, 'app'), pages, { recursive: true });
 
 const browser = await puppeteer.launch({ executablePath: CHROME, headless: true, args: ['--autoplay-policy=no-user-gesture-required', '--mute-audio', '--force-device-scale-factor=1'], defaultViewport: { width: 1920, height: 1080 } });
+console.log(await browser.version());
 let failed = 0;
 let parts = 0;
 const ok = (what, pass, more = '') => {
@@ -40,7 +45,7 @@ async function part(name, { saved = {}, setup = () => {}, inject = null } = {}, 
   console.log(name);
   const server = await mock({ app: dev, pages, video });
   setup(server.state, server);
-  const context = await browser.createBrowserContext();
+  const context = await (old ? browser.createIncognitoBrowserContext() : browser.createBrowserContext());
   const page = await context.newPage();
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.stack || e.message));

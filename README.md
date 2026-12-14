@@ -4,7 +4,7 @@ A Plex and live TV app, in three versions:
 
 | 📺 Fire TV / Android TV | 🖥️ Windows | 📺 Samsung TV (new) |
 | :---: | :---: | :---: |
-| NVIDIA Shield, Fire TV and other Android TV boxes | Your PC | Samsung smart TVs from 2023 or newer |
+| NVIDIA Shield, Fire TV and other Android TV boxes | Your PC | Samsung smart TVs from 2022 or newer |
 | **[⬇️ Download for Fire TV / Android TV](https://github.com/penwal/shield-media/releases/latest/download/PlexReforged-FireTV-Android.apk)** | **[⬇️ Download for Windows](https://github.com/penwal/shield-media/releases/latest/download/PlexReforged-Windows.msi)** | **[⬇️ Download for Samsung TV](https://github.com/penwal/shield-media/releases/latest/download/PlexReforged-Samsung.wgt)** |
 | [How to install](#install-on-a-shield-or-other-android-tv-box) | [How to install](#install-on-windows) | [How to install](#install-on-a-samsung-tv) |
 

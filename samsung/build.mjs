@@ -32,7 +32,7 @@ const dp = (css) => css.replace(/(-?\d*\.?\d+)dp\b/g, (_, n) => `${+(n / 16).toF
 
 const js = (await build({
   entryPoints: [join(root, 'src/main.js')],
-  bundle: true, write: false, format: 'iife', target: ['chrome76'], minify: !dev, charset: 'utf8',
+  bundle: true, write: false, format: 'iife', target: ['chrome85'], minify: !dev, charset: 'utf8',
   define: { APP_VERSION: JSON.stringify(version) },
   plugins: [{
     name: 'icons',
@@ -44,7 +44,7 @@ const js = (await build({
 })).outputFiles[0].text;
 const css = (await build({
   stdin: { contents: dp(readFileSync(join(root, 'src/styles.css'), 'utf8')), loader: 'css' },
-  write: false, minify: !dev, target: ['chrome76'],
+  write: false, minify: !dev, target: ['chrome85'],
 })).outputFiles[0].text;
 
 const buildId = sha(js + css).slice(0, 12);
