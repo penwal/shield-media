@@ -3,3 +3,5 @@
 gradlew text eol=lf
 *.jar binary
 *.png binary
+# TVs check these files byte for byte.
+docs/samsung/* -text

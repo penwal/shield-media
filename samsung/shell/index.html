@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=1920, height=1080, initial-scale=1">
+<title>Plex Reforged</title>
+<style>
+  @font-face { font-family: Inter; src: url(inter.woff2) format("woff2"); font-weight: 100 900; font-display: block; }
+  html, body { margin: 0; width: 1920px; height: 1080px; overflow: hidden; background: #0a0b0f; color: #f2f3f5;
+    font-family: Inter, sans-serif; }
+  /* The start-up screen until the app takes over: the same look as the app's own. */
+  #boot { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
+    background: radial-gradient(circle 960px at 50% 45%, rgba(240,180,41,.08), transparent), #0a0b0f; }
+  #boot .brand { display: flex; align-items: center; gap: 27px; font-size: 47.6px; font-weight: 700; letter-spacing: -.01em; }
+  #boot .status { margin-top: 75px; font-size: 23.8px; font-weight: 500; letter-spacing: .18em; text-transform: uppercase; color: #a3a9b5; }
+</style>
+<!-- Samsung's video player. The TV supplies this file; it isn't in the package. -->
+<script src="$WEBAPIS/webapis/webapis.js"></script>
+</head>
+<body>
+<div id="boot">
+  <div class="brand">
+    <svg width="51" height="56" viewBox="0 0 30 33"><path d="M3.6 2.6v27.7L29.4 16.5z" fill="#F0B429"/></svg>
+    <span>Plex Reforged</span>
+  </div>
+  <div class="status" id="boot-status">Starting up</div>
+</div>
+<script src="boot.js"></script>
+</body>
+</html>

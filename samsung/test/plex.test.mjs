@@ -1,0 +1,147 @@
+export default async ({ part, ok, signedIn }) => {
+  await part('signin', {}, async (t) => {
+    await t.wait(700);
+    await t.shot('welcome');
+    await t.home();
+    await t.sees('Connect your Plex server');
+    await t.shot('signed-out');
+    await t.key('ok');
+    await t.sees('Waiting for you');
+    await t.shot('code');
+    t.server.state.pinReady = true;
+    await t.sees('Continue Watching', 15000);
+    await t.shot('home');
+  });
+
+  await part('home', { saved: signedIn }, async (t) => {
+    await t.wait(900);
+    await t.shot('welcome');
+    await t.home();
+    await t.sees('Continue Watching');
+    await t.sees('New & Coming Soon');
+    await t.focusIs('Night Ferry');
+    await t.shot('top');
+    await t.key('right');
+    await t.focusIs('Harbor Street');
+    await t.key('down*2');
+    await t.shot('rows');
+    await t.key('left*8');
+    await t.shot('menu');
+    await t.focusIs('Home');
+    await t.key('right');
+    await t.menu('For You');
+    await t.wait(400);
+    await t.shot('foryou-loading');
+    await t.sees('because', 12000);
+    await t.shot('foryou');
+    await t.menu('Movies');
+    await t.sees('Copper Sky');
+    await t.shot('library');
+    await t.key('down*3');
+    await t.shot('library-down');
+    await t.menu('Search');
+    await t.key('ok');
+    await t.page.keyboard.type('night');
+    await t.sees('Night Ferry');
+    await t.shot('search');
+  });
+
+  await part('details', { saved: signedIn }, async (t) => {
+    await t.home();
+    await t.key('ok');
+    await t.sees('Remove from Continue Watching');
+    await t.focusIs('Resume');
+    await t.shot('movie');
+    await t.key('down');
+    await t.shot('movie-cast');
+    await t.key('back');
+    await t.focusIs('Night Ferry');
+    await t.key('right', 'ok');
+    await t.sees('Harbor Street');
+    await t.shot('episode');
+    await t.key('back');
+    await t.menu('TV Shows');
+    await t.sees('Cold Frame');
+    await t.key('down', 'ok');
+    await t.sees('Season 2');
+    await t.sees('High Water');
+    await t.shot('show');
+    await t.key('down*2');
+    await t.shot('show-episodes');
+  });
+
+  await part('player', { saved: signedIn }, async (t) => {
+    await t.home();
+    await t.key('ok');
+    await t.sees('Resume');
+    await t.key('ok');
+    await t.wait(2500);
+    let v = await t.video();
+    ok('resumes where it was', v && v.time > 41 && !v.paused, JSON.stringify(v));
+    ok('the file itself is played', /library\/parts/.test(v.src));
+    await t.key('up');
+    await t.shot('controls');
+    await t.key('ok');
+    await t.wait(300);
+    await t.shot('paused');
+    await t.key('down');
+    await t.shot('buttons');
+    await t.key('back', 'back');
+    await t.wait(500);
+    if (await t.video() && (await t.video()).src) await t.key('back');
+    await t.focusIs('Resume');
+    ok('the server was told', t.server.state.timeline.some((x) => x.startsWith('playing')) && t.server.state.timeline.some((x) => x.startsWith('stopped')), t.server.state.timeline.join());
+    await t.key('right', 'ok');
+    await t.wait(5000);
+    await t.sees('Skip Intro');
+    await t.shot('skip');
+    await t.key('ok');
+    await t.wait(800);
+    v = await t.video();
+    ok('intro skipped', v.time >= 19, JSON.stringify(v));
+  });
+
+  await part('settings', { saved: signedIn }, async (t) => {
+    await t.home();
+    await t.menu('Settings');
+    await t.sees('Interface size');
+    await t.shot('top');
+    await t.key('down*6');
+    await t.shot('lower');
+  });
+
+  await part('profiles', { saved: signedIn, setup: (s) => { s.profiles = 3; } }, async (t) => {
+    await t.home();
+    await t.sees("Who's watching");
+    await t.shot('picker');
+    await t.key('right*2', 'ok');
+    await t.sees('PIN');
+    await t.shot('pin');
+    await t.key('1', '1', '1', '1');
+    await t.sees('Wrong PIN');
+    await t.key('1', '2', '3', '4');
+    await t.sees('Alex');
+    await t.home();
+    await t.shot('switched');
+    await t.sees('Continue Watching');
+  });
+
+  await part('vault', { saved: signedIn }, async (t) => {
+    await t.home();
+    await t.menu('Blu-Ray Remux');
+    await t.wait(900);
+    await t.shot('intro');
+    await t.sees('BROWSE', 9000);
+    await t.wait(900);
+    await t.shot('showcase');
+    await t.key('right');
+    await t.wait(500);
+    await t.shot('next');
+    await t.key('ok');
+    await t.sees('Play');
+    await t.shot('details');
+    await t.key('back', 'back');
+    await t.wait(500);
+    await t.sees('Continue Watching');
+  });
+};

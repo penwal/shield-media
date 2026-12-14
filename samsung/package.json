@@ -1,0 +1,16 @@
+{
+  "name": "plex-reforged-samsung",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node build.mjs --dev && node test/run.mjs"
+  },
+  "dependencies": {
+    "qrcode-generator": "1.4.4"
+  },
+  "devDependencies": {
+    "esbuild": "0.25.10",
+    "puppeteer-core": "24.22.3"
+  }
+}
