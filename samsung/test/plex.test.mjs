@@ -63,10 +63,31 @@ export default async ({ part, ok, signedIn }) => {
     await t.menu('TV Shows');
     await t.sees('Cold Frame');
     await t.key('down', 'ok');
-    await t.sees('Season 2');
-    await t.sees('High Water');
+    // The season being watched sits right under Play, its row opened at the episode that's up next.
+    await t.sees('2 seasons');
+    await t.sees('Inventory');
+    ok('no separate Seasons row', !/\bSeasons\b/.test(await t.text()));
+    ok('row starts at the up-next episode', await t.page.evaluate(() => {
+      const tr = document.querySelector('.layer:last-child .eps .htrack') || document.querySelector('.eps .htrack');
+      return !!tr && tr._sx > 0;
+    }));
     await t.shot('show');
-    await t.key('down*2');
+    await t.key('down');
+    await t.focusIs('Season 1');
+    await t.key('ok');
+    await t.sees('6 unwatched');
+    await t.focusIs('Season 1');
+    await t.shot('show-seasons');
+    await t.key('down', 'ok');
+    await t.focusIs('Season 2');
+    await t.sees('Pilot');
+    ok('panel closed', !(await t.page.evaluate(() => !!document.querySelector('.panel'))));
+    await t.key('ok', 'back');
+    ok('Back closes the panel', !(await t.page.evaluate(() => !!document.querySelector('.panel'))));
+    await t.sees('2 seasons');
+    await t.focusIs('Season 2');
+    await t.key('down');
+    await t.focusIs('Pilot');
     await t.shot('show-episodes');
   });
 

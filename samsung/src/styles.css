@@ -122,6 +122,10 @@ img { display: block; }
 .chip .icon { width: 16dp; height: 16dp; }
 .chip.sel { background: rgba(255,255,255,.14); color: var(--on); border-color: transparent; }
 .chip.focus { background: var(--on); color: var(--bg); border-color: transparent; transform: scale(1.04); }
+.shead { padding: 4dp 0 4dp 56dp; }
+.chip.season { height: 44dp; gap: 10dp; padding: 0 18dp; }
+.chip.season .icon { width: 20dp; height: 20dp; }
+.chip.season.focus .faint { color: inherit; opacity: .7; }
 .li { display: flex; align-items: center; gap: 12dp; min-height: 48dp; padding: 10dp 16dp; border-radius: 12dp; }
 .li .sup { color: var(--muted); }
 .li.sel { background: rgba(255,255,255,.06); }

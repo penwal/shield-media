@@ -262,17 +262,25 @@ fun ContentRow(
     modifier: Modifier = Modifier,
     /** Left/right margin; 0 when the row sits inside something already padded. */
     inset: Dp = Spacing.ScreenH,
+    state: androidx.compose.foundation.lazy.LazyListState = androidx.compose.foundation.lazy.rememberLazyListState(),
+    /** In place of the plain title (a show's season picker). */
+    header: (@Composable () -> Unit)? = null,
     content: LazyListScope.() -> Unit,
 ) {
     Column(modifier) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.titleLarge,
-            color = ShieldColors.OnSurface,
-            modifier = Modifier.padding(start = inset, bottom = 4.dp),
-        )
+        if (header != null) {
+            header()
+        } else {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleLarge,
+                color = ShieldColors.OnSurface,
+                modifier = Modifier.padding(start = inset, bottom = 4.dp),
+            )
+        }
         PivotScroll(pivot = inset) {
             LazyRow(
+                state = state,
                 // Vertical padding leaves room for the focused card's scale and glow.
                 contentPadding = PaddingValues(horizontal = inset, vertical = 14.dp),
                 horizontalArrangement = Arrangement.spacedBy(Spacing.CardGap),

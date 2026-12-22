@@ -38,6 +38,7 @@ export function clear(el, ...kids) {
 // The few icons the Kotlin app takes from Material's set, in the same line style as the rest.
 const EXTRA = {
   x: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
+  expand_more: '<path d="m6 9 6 6 6-6"/>',
   thumbs_down: '<path d="M17 14V2"/><path d="M9 18.12 10 14H4.17a2 2 0 0 1-1.92-2.56l2.33-8A2 2 0 0 1 6.5 2H20a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-2.76a2 2 0 0 0-1.79 1.11L12 22a3.13 3.13 0 0 1-3-3.88Z"/>',
   undo: '<path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>',
 };

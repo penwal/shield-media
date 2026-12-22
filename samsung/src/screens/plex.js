@@ -300,10 +300,10 @@ export class DetailsPage extends PlexPage {
   build() {
     this.art = backdrop();
     this.top = h('div');
-    this.seasonsBox = h('div.small', { style: 'padding-top:.5rem' });
-    this.episodesBox = h('div.eps');
+    // The season being watched, right under Play; its name opens the list of seasons.
+    this.episodesBox = h('div.eps', { style: 'padding-top:.5rem' });
     this.castBox = h('div');
-    this.track = vscroll(h('div.vtrack', { style: 'padding-bottom:5rem' }, this.top, this.seasonsBox, this.episodesBox, this.castBox), dp(44), { onlyWhenHidden: true });
+    this.track = vscroll(h('div.vtrack', { style: 'padding-bottom:5rem' }, this.top, this.episodesBox, this.castBox), dp(44), { onlyWhenHidden: true });
     this.el.append(this.art, h('div.vscroll', null, this.track));
     this.refresh();
   }
@@ -417,7 +417,6 @@ export class DetailsPage extends PlexPage {
       this.season = season;
       this.seasons = seasons;
       this.drawTop();
-      this.drawSeasons();
       this.drawEpisodes(episodes);
     });
   }
@@ -431,42 +430,58 @@ export class DetailsPage extends PlexPage {
     if (same) this.claimAgain(same);
   }
 
-  drawSeasons() {
-    this.redraw(this.seasonsBox, row('Seasons', this.seasons.map((s) => {
-      const el = card({
-        title: s.title, sub: s === this.season ? 'Showing' : s.leafCount && `${s.leafCount} episodes`, image: this.plex.poster(s), badge: unwatchedCount(s), lazy: true,
-        focus: () => this.showSeason(s, 250), ok: () => this.showSeason(s, 0),
-      });
-      el._key = s.ratingKey;
-      el._season = s;
-      return el;
-    })));
+  /** The season's name, as a chip that opens the list of seasons when the show has more than one. */
+  seasonHeader() {
+    const title = this.season.title;
+    if (!this.seasons || this.seasons.length < 2) return h('div.title-l', null, title);
+    const el = h('div.chip.sel.season', { f: { ok: () => this.pickSeason() } },
+      h('span.title-m', null, title), h('span.label-l.faint', null, `${this.seasons.length} seasons`), icon('expand_more'));
+    el._key = 'season';
+    return h('div.shead', null, el);
   }
 
-  /** Focusing a season shows its episodes, once focus rests there. */
+  pickSeason() {
+    const p = panel(this.el, 'Seasons', this.seasons.map((s) => ({
+      title: s.title,
+      sub: seasonDetail(s),
+      selected: s.ratingKey === this.season.ratingKey,
+      ok: () => {
+        p.close();
+        this.showSeason(s, 0);
+      },
+    })), { empty: 'No seasons', onClose: () => { this.panel = null; } });
+    this.panel = p;
+  }
+
+  /** Shows a season's episodes, with the season chip in place while they load. */
   showSeason(s, wait) {
     clearTimeout(this.seasonTimer);
     if (s.ratingKey === this.season.ratingKey) return;
     this.seasonTimer = setTimeout(() => {
       this.season = s;
-      this.seasonsBox.querySelectorAll('.card').forEach((c) => {
-        const sub = c.querySelector('.body-s');
-        if (sub) sub.textContent = c._season === s ? 'Showing' : `${c._season.leafCount} episodes`;
-      });
-      clear(this.episodesBox, skeleton(true));
+      const had = focus.current && focus.current._key === 'season';
+      clear(this.episodesBox, h('div.crow', null, this.seasonHeader()), skeleton(true));
+      if (had) this.claimAgain(this.episodesBox.querySelector('.season'));
       this.load((plex) => plex.children(s.ratingKey).catch(() => []), (eps) => this.season === s && this.drawEpisodes(eps));
     }, wait);
   }
 
   drawEpisodes(eps) {
-    this.redraw(this.episodesBox, row(this.season.title, eps.map((e) => {
+    const cards = eps.map((e) => {
       const el = card({
         title: list(e.index != null && `${e.index}.`, e.title).join(' '), sub: list(e.duration && duration(e.duration), isWatched(e) && 'Watched').join(' · '),
         image: this.plex.landscape(e), progress: progress(e), wide: true, lazy: true, ok: () => this.play(e), long: () => this.open(e),
       });
       el._key = e.ratingKey;
       return el;
-    })));
+    });
+    const r = row(null, cards);
+    r.insertBefore(this.seasonHeader(), r.firstChild);
+    this.redraw(this.episodesBox, r);
+    // Opens at the episode that's up next, so the season starts where you are in it.
+    const upNext = cards.find((c) => this.next && c._key === this.next.ratingKey);
+    const track = r.querySelector('.htrack');
+    if (upNext && !track.contains(focus.current)) track._reveal(upNext, true);
   }
 
   drawCast() {
@@ -477,7 +492,24 @@ export class DetailsPage extends PlexPage {
       h('div.title-s.one', null, p.tag), text('body-s', p.role, 'muted one')))));
   }
 
-  close() { clearTimeout(this.seasonTimer); }
+  back() {
+    if (!this.panel) return false;
+    this.panel.close();
+    return true;
+  }
+
+  close() {
+    clearTimeout(this.seasonTimer);
+    if (this.panel) this.panel.close(false);
+  }
+}
+
+/** "8 episodes · 3 unwatched", or "Watched". */
+function seasonDetail(s) {
+  if (s.leafCount == null) return null;
+  if (isWatched(s)) return `${s.leafCount} episodes  ·  Watched`;
+  const left = unwatchedCount(s);
+  return list(`${s.leafCount} episodes`, left && `${left} unwatched`).join('  ·  ');
 }
 
 // ---- a library ----

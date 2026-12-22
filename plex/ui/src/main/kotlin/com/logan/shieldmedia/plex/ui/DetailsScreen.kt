@@ -1,6 +1,22 @@
 package com.logan.shieldmedia.plex.ui
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.lazy.rememberLazyListState as rememberRowState
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.key
+import androidx.tv.material3.Icon
+import com.logan.shieldmedia.designsystem.Motion
+import com.logan.shieldmedia.designsystem.ShieldChip
+import com.logan.shieldmedia.player.OptionsPanel
+import com.logan.shieldmedia.player.PanelRow
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -193,6 +209,9 @@ fun PlexDetailsScreen(
     val state by vm.item.collectAsStateWithLifecycle()
     // Coming back from the player: pick up the new resume point / watched state.
     androidx.compose.runtime.LaunchedEffect(Unit) { if (vm.item.value is Loadable.Ready) vm.load() }
+    var seasonPanel by remember { mutableStateOf(false) }
+    var returnToSeason by remember { mutableStateOf(false) }
+    val seasonFocus = remember { FocusRequester() }
 
     Box(Modifier.fillMaxSize()) {
         when (val s = state) {
@@ -213,9 +232,14 @@ fun PlexDetailsScreen(
                                 DetailsHero(env, item, vm, onPlay)
                             }
                         }
+                        // The season being watched, right under Play; its name opens the list of seasons.
                         if (item.type == "show" && vm.seasons.isNotEmpty()) {
-                            item(key = "seasons") { SeasonsRow(env, vm) }
-                            item(key = "episodes") { EpisodesRow(env, vm, onOpen, onPlay) }
+                            item(key = "episodes") {
+                                EpisodesRow(env, vm, onOpen, onPlay, seasonFocus) {
+                                    returnToSeason = true
+                                    seasonPanel = true
+                                }
+                            }
                         }
                         if (item.roles.isNotEmpty()) {
                             item(key = "cast") { CastRow(env, item) }
@@ -223,9 +247,47 @@ fun PlexDetailsScreen(
                     }
                 }
                 RestoreFocus(vm.focus, ready = true)
+                SeasonPanel(vm, visible = seasonPanel, modifier = Modifier.align(Alignment.CenterEnd)) { seasonPanel = false }
             }
         }
     }
+    if (seasonPanel) BackHandler { seasonPanel = false }
+    // Once the panel has slid away, focus goes back to the season's name.
+    LaunchedEffect(seasonPanel) {
+        if (!seasonPanel && returnToSeason) {
+            delay(Motion.EXIT_MS + 120L)
+            runCatching { seasonFocus.requestFocus() }
+            returnToSeason = false
+        }
+    }
+}
+
+@Composable
+private fun SeasonPanel(vm: PlexDetailsViewModel, visible: Boolean, modifier: Modifier, close: () -> Unit) {
+    AnimatedVisibility(
+        visible = visible,
+        enter = slideInHorizontally(tween(250)) { it / 3 } + fadeIn(tween(200)),
+        exit = slideOutHorizontally(tween(200)) { it / 3 } + fadeOut(tween(150)),
+        modifier = modifier,
+    ) {
+        OptionsPanel(
+            title = "Seasons",
+            rows = vm.seasons.map { season ->
+                PanelRow.Option(season.title, seasonDetail(season), season.ratingKey == vm.selectedSeason?.ratingKey) {
+                    vm.showSeason(season, immediate = true)
+                    close()
+                }
+            },
+            emptyText = "No seasons",
+        )
+    }
+}
+
+/** "8 episodes · 3 unwatched", or "Watched". */
+internal fun seasonDetail(season: PlexItem): String? = when {
+    season.leafCount == null -> null
+    season.isWatched -> "${season.leafCount} episodes  ·  Watched"
+    else -> listOfNotNull("${season.leafCount} episodes", season.unwatchedCount?.let { "$it unwatched" }).joinToString("  ·  ")
 }
 
 /**
@@ -337,47 +399,62 @@ private fun DetailsHero(env: PlexEnv, item: PlexItem, vm: PlexDetailsViewModel, 
 }
 
 @Composable
-private fun SeasonsRow(env: PlexEnv, vm: PlexDetailsViewModel) {
-    ContentRow("Seasons", Modifier.padding(top = 28.dp)) {
-        items(vm.seasons, key = { it.ratingKey }) { season ->
-            val selected = season.ratingKey == vm.selectedSeason?.ratingKey
-            PosterCard(
-                title = season.title,
-                subtitle = if (selected) "Showing" else season.leafCount?.let { "$it episodes" },
-                imageUrl = env.poster(season),
-                badge = season.unwatchedCount?.toString(),
-                width = 112.dp,
-                focusModifier = Modifier.focusMemory(vm.focus, "season-${season.ratingKey}"),
-                onFocused = { vm.showSeason(season) },
-                onClick = { vm.showSeason(season, immediate = true) },
-            )
+private fun EpisodesRow(
+    env: PlexEnv,
+    vm: PlexDetailsViewModel,
+    onOpen: (PlexItem) -> Unit,
+    onPlay: PlexPlayHandler,
+    seasonFocus: FocusRequester,
+    onSeasons: () -> Unit,
+) {
+    val episodes = vm.episodes
+    val title = vm.selectedSeason?.title ?: "Episodes"
+    val header = @Composable {
+        Row(Modifier.padding(start = Spacing.ScreenH, top = 4.dp, bottom = 4.dp)) {
+            if (vm.seasons.size > 1) {
+                ShieldChip(
+                    selected = true,
+                    onClick = onSeasons,
+                    modifier = Modifier.focusRequester(seasonFocus).focusMemory(vm.focus, "season"),
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(title, style = MaterialTheme.typography.titleMedium)
+                        Text("${vm.seasons.size} seasons", style = MaterialTheme.typography.labelLarge, color = ShieldColors.OnSurfaceFaint)
+                        Icon(Icons.Filled.ExpandMore, contentDescription = "Choose a season", modifier = Modifier.size(20.dp))
+                    }
+                }
+            } else {
+                Text(title, style = MaterialTheme.typography.titleLarge, color = ShieldColors.OnSurface)
+            }
         }
     }
-}
-
-@Composable
-private fun EpisodesRow(env: PlexEnv, vm: PlexDetailsViewModel, onOpen: (PlexItem) -> Unit, onPlay: PlexPlayHandler) {
-    val episodes = vm.episodes
     if (episodes == null) {
-        SkeletonRow(landscape = true, modifier = Modifier.padding(top = 12.dp))
+        Column(Modifier.padding(top = 20.dp)) {
+            header()
+            SkeletonRow(landscape = true)
+        }
         return
     }
-    ContentRow(vm.selectedSeason?.title ?: "Episodes", Modifier.padding(top = 12.dp)) {
-        items(episodes, key = { it.ratingKey }) { episode ->
-            LandscapeCard(
-                title = listOfNotNull(episode.index?.let { "$it." }, episode.title).joinToString(" "),
-                subtitle = listOfNotNull(
-                    episode.duration?.let(::formatDuration),
-                    "Watched".takeIf { episode.isWatched },
-                ).joinToString(" · "),
-                imageUrl = env.landscape(episode),
-                progress = episode.progress,
-                width = 280.dp,
-                focusModifier = Modifier.focusMemory(vm.focus, "episode-${episode.ratingKey}"),
-                // OK plays (resuming if started); long-press opens the episode's own page.
-                onClick = { if (!env.play(episode, fromStart = false, onPlay)) onOpen(episode) },
-                onLongClick = { onOpen(episode) },
-            )
+    // Opens at the episode that's up next, so the season starts where you are in it.
+    key(vm.selectedSeason?.ratingKey) {
+        val upNext = episodes.indexOfFirst { it.ratingKey == vm.nextEpisode?.ratingKey }.coerceAtLeast(0)
+        ContentRow(title, Modifier.padding(top = 20.dp), state = rememberRowState(initialFirstVisibleItemIndex = upNext), header = header) {
+            items(episodes, key = { it.ratingKey }) { episode ->
+                LandscapeCard(
+                    title = listOfNotNull(episode.index?.let { "$it." }, episode.title).joinToString(" "),
+                    subtitle = listOfNotNull(
+                        episode.duration?.let(::formatDuration),
+                        "Watched".takeIf { episode.isWatched },
+                    ).joinToString(" · "),
+                    imageUrl = env.landscape(episode),
+                    progress = episode.progress,
+                    width = 280.dp,
+                    focusModifier = Modifier.focusMemory(vm.focus, "episode-${episode.ratingKey}"),
+                    // OK plays (resuming if started); long-press opens the episode's own page.
+                    onClick = { if (!env.play(episode, fromStart = false, onPlay)) onOpen(episode) },
+                    onLongClick = { onOpen(episode) },
+                )
+            }
         }
     }
 }

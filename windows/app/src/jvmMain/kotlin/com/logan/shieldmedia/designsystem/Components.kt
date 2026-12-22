@@ -308,18 +308,24 @@ fun ContentRow(
     /** Left/right margin; 0 when the row sits inside something already padded. */
     inset: Dp = Spacing.ScreenH,
     state: LazyListState = rememberLazyListState(),
+    /** In place of the plain title (a show's season picker). */
+    header: (@Composable () -> Unit)? = null,
     content: LazyListScope.() -> Unit,
 ) {
     val interaction = remember { MutableInteractionSource() }
     val hovered by interaction.collectIsHoveredAsState()
     val scope = rememberCoroutineScope()
     Column(modifier.hoverable(interaction)) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.titleLarge,
-            color = ShieldColors.OnSurface,
-            modifier = Modifier.padding(start = inset, bottom = 4.dp),
-        )
+        if (header != null) {
+            header()
+        } else {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleLarge,
+                color = ShieldColors.OnSurface,
+                modifier = Modifier.padding(start = inset, bottom = 4.dp),
+            )
+        }
         Box {
             LazyRow(
                 state = state,

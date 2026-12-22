@@ -1,9 +1,9 @@
 {
-  "version": "1.5.15",
-  "build": "36d6caddc25f",
+  "version": "1.5.16",
+  "build": "59f56989aa7e",
   "shell": 1,
-  "js": "app-36d6caddc25f.js",
-  "jsSha256": "a18ae7066fca02a5900dd495e9a3db6685062d2067dbef4e45e86ca7f0c744c6",
-  "css": "app-36d6caddc25f.css",
-  "cssSha256": "7a442bfe20c59a307c2a7e857e8e5ab30d3fb503442ab4cbfef718f4e5350fe3"
+  "js": "app-59f56989aa7e.js",
+  "jsSha256": "1e3dbdcfa282d168031af27369df557bb6265a5a93ac8bc52de7423ced856e66",
+  "css": "app-59f56989aa7e.css",
+  "cssSha256": "c7d0beb0f38df08230833e12defe108f5794eaea765e261825d3655f230db4be"
 }
