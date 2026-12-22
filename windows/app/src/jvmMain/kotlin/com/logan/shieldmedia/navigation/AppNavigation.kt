@@ -439,6 +439,7 @@ private fun MainScaffold(
                     .sortedBy { s -> if (s.type == "show") 2 else if (isPremiumLibrary(s.title)) 1 else 0 }
                     .map { s ->
                         MenuEntry(
+                            sectionKey = s.key,
                             id = "library/${s.key}",
                             label = s.title,
                             icon = when {
@@ -494,6 +495,12 @@ private fun MainScaffold(
                 } else if (currentRoute != dest.id) {
                     navController.showSection(dest.target)
                 }
+            },
+            // Right-click (long-press on a TV) on a library: the server scans it for new files.
+            onScan = { entry ->
+                val server = (plexState as? PlexState.Ready)?.server
+                val key = entry.sectionKey
+                if (server == null || key == null) "Not connected" else container.plexLibrary.scanSection(server, key)
             },
             onProfile = onPlexProfiles,
         )

@@ -212,6 +212,20 @@ export class Plex {
   }
 
   /** Drops a title from Continue Watching and forgets where it was stopped, without changing whether it's watched. */
+  /**
+   * Asks the server to look for new and changed files in a library, like Plex's "Scan Library
+   * Files". Returns a short line for the menu. Only the server's owner (and its admins) may scan.
+   */
+  async scanSection(key) {
+    try {
+      await this.send(`/library/sections/${key}/refresh`);
+      return 'Scanning for new files';
+    } catch (e) {
+      if (e.code === 401 || e.code === 403) return 'Only the owner can scan';
+      return e.code ? "Couldn't start a scan" : "Couldn't reach the server";
+    }
+  }
+
   async removeFromContinueWatching(item) {
     await this.send('/actions/removeFromContinueWatching', { ratingKey: item.ratingKey }, 'PUT').catch(() => {});
     if (!(item.viewOffset > 0)) return;

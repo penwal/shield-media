@@ -32,6 +32,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.input.pointer.isSecondaryPressed
+import kotlinx.coroutines.launch
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -93,6 +96,8 @@ fun SideMenu(
     modifier: Modifier = Modifier,
     onSelect: (MenuEntry) -> Unit,
     onProfile: () -> Unit,
+    /** Scans a library; returns the line to show in its place for a moment. */
+    onScan: (suspend (MenuEntry) -> String)? = null,
 ) {
     // The mouse is on the menu (after a moment, so just passing over it doesn't open it).
     var pointerInside by remember { mutableStateOf(false) }
@@ -170,7 +175,7 @@ fun SideMenu(
         // One entry per Plex library (Blu-Ray, Movies, TV Shows...), straight from the server.
         if (libraries.isNotEmpty()) {
             Section("Library")
-            libraries.forEach { MenuItem(it, currentSection, select) }
+            libraries.forEach { MenuItem(it, currentSection, select, onScan) }
         }
 
         Section("Live TV")
@@ -240,6 +245,7 @@ private fun MenuRow(
     onClick: () -> Unit,
     leading: @Composable () -> Unit,
     label: String,
+    extra: Modifier = Modifier,
 ) {
     val interaction = remember { MutableInteractionSource() }
     val hovered by interaction.collectIsHoveredAsState()
@@ -262,6 +268,7 @@ private fun MenuRow(
             .drawBehind {
                 if (selected) drawCircle(ShieldColors.Accent, radius = 3.dp.toPx(), center = Offset(-7.dp.toPx(), size.height / 2))
             }
+            .then(extra)
             .clip(ItemShape)
             .drawBehind { drawRect(bg.copy(alpha = bg.alpha * openness)) }
             .hoverable(interaction)
@@ -285,13 +292,32 @@ private fun MenuRow(
     }
 }
 
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
-private fun MenuItem(dest: MenuEntry, currentSection: String?, onSelect: (MenuEntry) -> Unit) {
+private fun MenuItem(dest: MenuEntry, currentSection: String?, onSelect: (MenuEntry) -> Unit, onScan: (suspend (MenuEntry) -> String)? = null) {
+    // After a right-click: what the scan said, in place of the name for a few seconds.
+    var status by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+    val scan = if (onScan != null && dest.sectionKey != null) {
+        Modifier.onPointerEvent(PointerEventType.Press) { e ->
+            if (e.buttons.isSecondaryPressed && status == null) {
+                status = "Starting a scan…"
+                scope.launch {
+                    status = onScan(dest)
+                    delay(3_500)
+                    status = null
+                }
+            }
+        }
+    } else {
+        Modifier
+    }
     MenuRow(
         selected = currentSection == dest.id,
         onClick = { onSelect(dest) },
         leading = { ShieldIcon(dest.icon, contentDescription = null, size = 22.dp) },
-        label = dest.label,
+        label = status ?: dest.label,
+        extra = scan,
     )
 }
 

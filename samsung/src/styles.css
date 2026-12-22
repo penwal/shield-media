@@ -123,6 +123,9 @@ img { display: block; }
 .chip.sel { background: rgba(255,255,255,.14); color: var(--on); border-color: transparent; }
 .chip.focus { background: var(--on); color: var(--bg); border-color: transparent; transform: scale(1.04); }
 .shead { padding: 4dp 0 4dp 56dp; }
+.eline { display: flex; align-items: center; gap: 12dp; }
+.eline .chip.season { padding: 0 12dp 0 16dp; gap: 4dp; }
+.eline .chip.season .icon { width: 22dp; height: 22dp; }
 .chip.season { height: 44dp; gap: 10dp; padding: 0 18dp; }
 .chip.season .icon { width: 20dp; height: 20dp; }
 .chip.season.focus .faint { color: inherit; opacity: .7; }

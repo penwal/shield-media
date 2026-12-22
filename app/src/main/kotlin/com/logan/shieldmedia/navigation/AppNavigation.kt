@@ -455,6 +455,7 @@ private fun MainScaffold(
                     .map { s ->
                         val icons = com.logan.shieldmedia.designsystem.ShieldIcons
                         MenuEntry(
+                            sectionKey = s.key,
                             id = "library/${s.key}",
                             label = s.title,
                             icon = when {
@@ -510,6 +511,12 @@ private fun MainScaffold(
                         // Entering the menu always lands on the current section, not the nearest item.
                         .focusProperties { onEnter = { runCatching { drawerFocus.requestFocus() } } }
                         .focusGroup(),
+                    // Long-press on a library: the server scans it for new files.
+                    onScan = { entry ->
+                        val server = (plexState as? com.logan.shieldmedia.plex.PlexState.Ready)?.server
+                        val key = entry.sectionKey
+                        if (server == null || key == null) "Not connected" else container.plexLibrary.scanSection(server, key)
+                    },
                     // Choosing a section closes the menu and drops you into it.
                     onSelect = { dest ->
                         // Let the new screen take focus as soon as its content is ready.

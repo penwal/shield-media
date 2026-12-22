@@ -82,7 +82,7 @@ function listings(i) {
 
 /** [files]: {app (built --dev folder), pages (what GitHub Pages serves), video}. */
 export function mock({ app, pages, video }) {
-  const state = { log: [], pinReady: false, profiles: 1, badHls: false, timeline: [], requests: 0 };
+  const state = { log: [], pinReady: false, profiles: 1, badHls: false, timeline: [], requests: 0, scans: [] };
   const server = createServer((req, res) => {
     const url = new URL(req.url, `http://${req.headers.host}`);
     const path = decodeURIComponent(url.pathname);
@@ -152,6 +152,11 @@ export function mock({ app, pages, video }) {
 
     // The Plex server.
     if (path === '/identity') return box({ machineIdentifier: 'srv1' });
+    const scan = /^\/library\/sections\/(\d+)\/refresh$/.exec(path);
+    if (scan) {
+      state.scans.push(scan[1]);
+      return box({});
+    }
     if (path === '/library/sections') return box({ Directory: [{ key: '1', type: 'movie', title: 'Movies' }, { key: '2', type: 'movie', title: 'Blu-Ray Remux' }, { key: '3', type: 'show', title: 'TV Shows' }] });
     if (path === '/hubs/continueWatching') return box({ Hub: [{ title: 'Continue Watching', Metadata: [library[1][2], kids.get('5001')[2], library[2][1]] }] });
     let m = /^\/hubs\/sections\/(\d)$/.exec(path);

@@ -4,7 +4,7 @@ import androidx.annotation.DrawableRes
 import com.logan.shieldmedia.designsystem.ShieldIcons
 
 /** One row in the side menu. [id] identifies the section; [target] is where it navigates. */
-data class MenuEntry(val id: String, val label: String, @DrawableRes val icon: Int, val target: String = id)
+data class MenuEntry(val id: String, val label: String, @DrawableRes val icon: Int, val target: String = id, /** A Plex library\'s key: right-click (long-press on a TV) scans it. */ val sectionKey: String? = null)
 
 fun Destination.asEntry() = MenuEntry(route, label, icon)
 

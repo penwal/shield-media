@@ -330,6 +330,8 @@ export class DetailsPage extends PlexPage {
       this.drawTop();
       this.drawCast();
       if (item.type === 'show') this.loadSeasons(season || (this.season && this.season.ratingKey));
+      // An episode's page lists the rest of its season, and its show's other seasons.
+      if (item.type === 'episode') this.loadSeasonOf(item);
     }, (why) => {
       clear(this.el, message("Couldn't open this", why, button('Try again', () => {
         clear(this.el);
@@ -347,7 +349,7 @@ export class DetailsPage extends PlexPage {
     const needs = ((m.Media || [])[0] || {}).bitrate / 1000;
     clear(this.top, h('div.d-hero', null,
       titleOrLogo(this.plex, m),
-      m.type === 'episode' && h('div.title-l', null, list(episodeLabel(m), m.title).join('  ·  ')),
+      m.type === 'episode' && this.episodeLine(m),
       factsRow(m),
       speed && needs > speed * 0.9 && h('div.body-m.accent', null, `May buffer: this file needs about ${needs.toFixed(0)} Mbps and your connection to the server tested at ${speed.toFixed(0)} Mbps.`),
       m.tagline && h('div.title-m', { style: 'opacity:.9' }, m.tagline),
@@ -355,7 +357,15 @@ export class DetailsPage extends PlexPage {
       isUpcoming(m) ? this.soon(m) : this.buttons(m),
       credits(m) && h('div.body-s.faint', null, credits(m))));
     const all = [...this.top.querySelectorAll('.f')];
-    if (had || !focus.alive()) this.claimAgain(all.find((b) => b._name === had) || all[0]);
+    if (had || !focus.alive()) this.claimAgain(all.find((b) => b._name === had) || all.find((b) => b._name !== 'hero-season') || all[0]);
+  }
+
+  /** "S1 · E7 · Title" under an episode's title; "S1" opens the show's seasons. */
+  episodeLine(m) {
+    if (!this.seasons || !this.seasons.length || m.parentIndex == null) return h('div.title-l', null, list(episodeLabel(m), m.title).join('  ·  '));
+    const el = h('div.chip.sel.season', { f: { ok: () => this.pickSeason() } }, h('span.title-l', null, `S${m.parentIndex}`), icon('expand_more'));
+    el._name = 'hero-season';
+    return h('div.eline', null, el, h('div.title-l', null, list(m.index != null && `E${m.index}`, m.title).join('  ·  ')));
   }
 
   claimAgain(el) {
@@ -421,6 +431,22 @@ export class DetailsPage extends PlexPage {
     });
   }
 
+  loadSeasonOf(ep) {
+    if (!ep.grandparentRatingKey) return;
+    const want = (this.season && this.season.ratingKey) || ep.parentRatingKey;
+    this.load(async (plex) => {
+      const seasons = await plex.children(ep.grandparentRatingKey);
+      const season = seasons.find((s) => s.ratingKey === want) || seasons.find((s) => s.index === ep.parentIndex);
+      return { seasons, season, episodes: season ? await plex.children(season.ratingKey).catch(() => []) : [] };
+    }, ({ seasons, season, episodes }) => {
+      if (!season) return;
+      this.season = season;
+      this.seasons = seasons;
+      this.drawTop();
+      this.drawEpisodes(episodes);
+    });
+  }
+
   /** Rebuilds a row in [box], with focus and scrolling where they were. */
   redraw(box, el) {
     const key = this.active && focus.current && box.contains(focus.current) ? focus.current._key : this.focused && box.contains(this.focused) && this.focused._key;
@@ -430,12 +456,13 @@ export class DetailsPage extends PlexPage {
     if (same) this.claimAgain(same);
   }
 
-  /** The season's name, as a chip that opens the list of seasons when the show has more than one. */
+  /** The season's name, as a chip that opens the list of seasons. */
   seasonHeader() {
     const title = this.season.title;
-    if (!this.seasons || this.seasons.length < 2) return h('div.title-l', null, title);
+    if (!this.seasons || !this.seasons.length) return h('div.title-l', null, title);
+    const n = this.seasons.length;
     const el = h('div.chip.sel.season', { f: { ok: () => this.pickSeason() } },
-      h('span.title-m', null, title), h('span.label-l.faint', null, `${this.seasons.length} seasons`), icon('expand_more'));
+      h('span.title-m', null, title), h('span.label-l.faint', null, n === 1 ? '1 season' : `${n} seasons`), icon('expand_more'));
     el._key = 'season';
     return h('div.shead', null, el);
   }

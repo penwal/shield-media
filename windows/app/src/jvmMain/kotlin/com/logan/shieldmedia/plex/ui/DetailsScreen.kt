@@ -143,6 +143,8 @@ class PlexDetailsViewModel(private val env: PlexEnv, private val ratingKey: Stri
             if (item.type == "movie") viewModelScope.launch { notInterested = runCatching { env.library.isNotInterested(item) }.getOrDefault(false) }
             // Reloading (back from the player) stays on the season being browsed.
             if (item.type == "show") loadSeasons(item, seasonKey ?: selectedSeason?.ratingKey)
+            // An episode's page lists the rest of its season, and its show's other seasons.
+            if (item.type == "episode") loadSeasonOf(item)
         }.onFailure { _item.value = Loadable.Failed(it.message ?: "Unknown error") }
     }
 
@@ -165,6 +167,17 @@ class PlexDetailsViewModel(private val env: PlexEnv, private val ratingKey: Stri
         } else {
             runCatching { env.library.children(env.server, initial.ratingKey) }.getOrNull() ?: episodes.orEmpty()
         }
+    }
+
+    private suspend fun loadSeasonOf(episode: PlexItem) {
+        val showKey = episode.grandparentRatingKey ?: return
+        val seasonKey = selectedSeason?.ratingKey ?: episode.parentRatingKey ?: return
+        val list = runCatching { env.library.children(env.server, showKey) }.getOrDefault(emptyList())
+        val season = list.firstOrNull { it.ratingKey == seasonKey } ?: list.firstOrNull { it.index == episode.parentIndex } ?: return
+        seasons = list
+        seasonJob?.cancel()
+        selectedSeason = season
+        episodes = runCatching { env.library.children(env.server, season.ratingKey) }.getOrNull() ?: episodes.orEmpty()
     }
 
     /** "Not interested" on a movie's page: hides it from For You, or (pressed again) brings it back. */
@@ -216,8 +229,9 @@ fun PlexDetailsScreen(
     // Coming back from the player: pick up the new resume point / watched state.
     androidx.compose.runtime.LaunchedEffect(Unit) { if (vm.item.value is Loadable.Ready) vm.load() }
     var seasonPanel by remember { mutableStateOf(false) }
-    var returnToSeason by remember { mutableStateOf(false) }
+    var returnTo by remember { mutableStateOf<FocusRequester?>(null) }
     val seasonFocus = remember { FocusRequester() }
+    val heroSeasonFocus = remember { FocusRequester() }
 
     Box(Modifier.fillMaxSize()) {
         when (val s = state) {
@@ -235,14 +249,17 @@ fun PlexDetailsScreen(
                         item(key = "hero") {
                             // Coming back up to the buttons shows the whole hero again, title included.
                             Box(Modifier.onFocusChanged { if (it.hasFocus) scope.launch { listState.animateScrollToItem(0) } }) {
-                                DetailsHero(env, item, vm, downloads, onPlay)
+                                DetailsHero(env, item, vm, downloads, onPlay, heroSeasonFocus) {
+                                    returnTo = heroSeasonFocus
+                                    seasonPanel = true
+                                }
                             }
                         }
                         // The season being watched, right under Play; its name opens the list of seasons.
-                        if (item.type == "show" && vm.seasons.isNotEmpty()) {
+                        if ((item.type == "show" || item.type == "episode") && vm.seasons.isNotEmpty()) {
                             item(key = "episodes") {
-                                EpisodesRow(env, vm, onOpen, onPlay, seasonFocus) {
-                                    returnToSeason = true
+                                EpisodesRow(env, item, vm, onOpen, onPlay, seasonFocus) {
+                                    returnTo = seasonFocus
                                     seasonPanel = true
                                 }
                             }
@@ -260,10 +277,11 @@ fun PlexDetailsScreen(
     BackHandler(enabled = seasonPanel) { seasonPanel = false }
     // Once the panel has slid away, focus goes back to the season's name.
     LaunchedEffect(seasonPanel) {
-        if (!seasonPanel && returnToSeason) {
+        val target = returnTo
+        if (!seasonPanel && target != null) {
             delay(Motion.EXIT_MS + 120L)
-            runCatching { seasonFocus.requestFocus() }
-            returnToSeason = false
+            runCatching { target.requestFocus() }
+            returnTo = null
         }
     }
 }
@@ -314,7 +332,7 @@ private fun BufferWarning(env: PlexEnv, item: PlexItem) {
 }
 
 @Composable
-private fun DetailsHero(env: PlexEnv, item: PlexItem, vm: PlexDetailsViewModel, downloads: DownloadManager, onPlay: PlexPlayHandler) {
+private fun DetailsHero(env: PlexEnv, item: PlexItem, vm: PlexDetailsViewModel, downloads: DownloadManager, onPlay: PlexPlayHandler, seasonFocus: FocusRequester, onSeasons: () -> Unit) {
     Column(
         Modifier
             .fillMaxWidth()
@@ -324,11 +342,33 @@ private fun DetailsHero(env: PlexEnv, item: PlexItem, vm: PlexDetailsViewModel, 
     ) {
         TitleOrLogo(env, item, maxLogoHeight = 130.dp)
         if (item.type == "episode") {
-            Text(
-                listOfNotNull(item.episodeLabel, item.title).joinToString("  ·  "),
-                style = MaterialTheme.typography.titleLarge,
-                color = ShieldColors.OnSurface,
-            )
+            val season = item.parentIndex
+            if (season != null && vm.seasons.isNotEmpty()) {
+                // "S1" opens the show's seasons; the rest stays plain text.
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    ShieldChip(
+                        selected = true,
+                        onClick = onSeasons,
+                        modifier = Modifier.focusRequester(seasonFocus).focusMemory(vm.focus, "hero-season"),
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text("S$season", style = MaterialTheme.typography.titleLarge)
+                            Icon(Icons.Filled.ExpandMore, contentDescription = "Choose a season", modifier = Modifier.size(22.dp))
+                        }
+                    }
+                    Text(
+                        listOfNotNull(item.index?.let { "E$it" }, item.title).joinToString("  ·  "),
+                        style = MaterialTheme.typography.titleLarge,
+                        color = ShieldColors.OnSurface,
+                    )
+                }
+            } else {
+                Text(
+                    listOfNotNull(item.episodeLabel, item.title).joinToString("  ·  "),
+                    style = MaterialTheme.typography.titleLarge,
+                    color = ShieldColors.OnSurface,
+                )
+            }
         }
         FactsAndBadges(item)
         BufferWarning(env, item)
@@ -462,6 +502,7 @@ private fun DownloadButton(downloads: DownloadManager, env: PlexEnv, item: PlexI
 @Composable
 private fun EpisodesRow(
     env: PlexEnv,
+    page: PlexItem,
     vm: PlexDetailsViewModel,
     onOpen: (PlexItem) -> Unit,
     onPlay: PlexPlayHandler,
@@ -472,7 +513,7 @@ private fun EpisodesRow(
     val title = vm.selectedSeason?.title ?: "Episodes"
     val header = @Composable {
         Row(Modifier.padding(start = Spacing.ScreenH, top = 4.dp, bottom = 4.dp)) {
-            if (vm.seasons.size > 1) {
+            if (vm.seasons.isNotEmpty()) {
                 ShieldChip(
                     selected = true,
                     onClick = onSeasons,
@@ -480,7 +521,7 @@ private fun EpisodesRow(
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(title, style = MaterialTheme.typography.titleMedium)
-                        Text("${vm.seasons.size} seasons", style = MaterialTheme.typography.labelLarge, color = ShieldColors.OnSurfaceFaint)
+                        Text(if (vm.seasons.size == 1) "1 season" else "${vm.seasons.size} seasons", style = MaterialTheme.typography.labelLarge, color = ShieldColors.OnSurfaceFaint)
                         Icon(Icons.Filled.ExpandMore, contentDescription = "Choose a season", modifier = Modifier.size(20.dp))
                     }
                 }
@@ -496,9 +537,10 @@ private fun EpisodesRow(
         }
         return
     }
-    // Opens at the episode that's up next, so the season starts where you are in it.
+    // Opens at the episode that's up next (or the one this page is about), so the season starts where you are in it.
     key(vm.selectedSeason?.ratingKey) {
-        val upNext = episodes.indexOfFirst { it.ratingKey == vm.nextEpisode?.ratingKey }.coerceAtLeast(0)
+        val startKey = if (page.type == "episode") page.ratingKey else vm.nextEpisode?.ratingKey
+        val upNext = episodes.indexOfFirst { it.ratingKey == startKey }.coerceAtLeast(0)
         ContentRow(title, Modifier.padding(top = 20.dp), state = rememberRowState(initialFirstVisibleItemIndex = upNext), header = header) {
             items(episodes, key = { it.ratingKey }) { episode ->
                 LandscapeCard(

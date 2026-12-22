@@ -568,6 +568,21 @@ class PlexLibrary(private val session: PlexSession) {
         )
     }
 
+    /**
+     * Asks the server to look for new and changed files in a library, like Plex's "Scan Library
+     * Files". Returns a short line for the menu. Only the server's owner (and its admins) may scan.
+     */
+    suspend fun scanSection(server: ActiveServer, sectionKey: String): String = try {
+        http.send(server.url("/library/sections/$sectionKey/refresh"), session.clientInfo, server.token)
+        "Scanning for new files"
+    } catch (e: PlexException) {
+        if (e.code == 401 || e.code == 403) "Only the owner can scan" else "Couldn't start a scan"
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        "Couldn't reach the server"
+    }
+
     suspend fun markUnwatched(server: ActiveServer, ratingKey: String) {
         http.send(server.url("/:/unscrobble", "key" to ratingKey, "identifier" to "com.plexapp.plugins.library"), session.clientInfo, server.token)
     }

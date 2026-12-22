@@ -38,6 +38,10 @@ const menu = makeMenu((id, library) => {
     : id === 'live' ? new GuidePage() : id === 'settings' ? new SettingsPage() : new LibraryPage(library);
   nav.section(page);
   if (room) nav.push(new VaultPage(library));
+}, (library) => {
+  // Long press on a library: the server scans it for new files.
+  const s = session.state.value;
+  return s && s.is === 'ready' ? new Plex(s.server).scanSection(library.key) : Promise.resolve('Not connected');
 });
 nav.init(root, menu);
 nav.onExit = () => {

@@ -6,8 +6,12 @@ import { dp } from './parts.js';
 
 const BEFORE = [['search', 'Search', 'search'], ['home', 'Home', 'house'], ['foryou', 'For You', 'sparkles']];
 
-/** [select](id, library) when something is chosen; `profile` for who's watching. */
-export function makeMenu(select) {
+/**
+ * [select](id, library) when something is chosen; `profile` for who's watching. [scan](library)
+ * on a long press on a library: the server scans it, and the line it returns shows for a moment.
+ */
+export function makeMenu(select, scan) {
+  const status = new Map();
   let current = 'home';
   let libraries = [];
   let profile = null;
@@ -19,7 +23,9 @@ export function makeMenu(select) {
 
   const section = (t) => h('div.section.label-s', null, h('span', null, t));
   const item = (id, label, ic, library) => {
-    const row = h('div.m-item.title-m', { class: id === current ? 'sel' : '', f: { ok: () => select(id, library) } }, typeof ic === 'string' ? icon(ic) : ic, h('span.m-label', null, label));
+    const long = library && scan ? () => scanning(id, library) : undefined;
+    const row = h('div.m-item.title-m', { class: id === current ? 'sel' : '', f: { ok: () => select(id, library), long } },
+      typeof ic === 'string' ? icon(ic) : ic, h('span.m-label', null, status.get(id) || label));
     row._id = id;
     return row;
   };
@@ -35,6 +41,17 @@ export function makeMenu(select) {
     if (had) focus.set(find(had) || find(current));
   };
   const find = (id) => [...el.querySelectorAll('.m-item')].find((r) => r._id === id);
+  const show = (id, line) => {
+    if (line) status.set(id, line);
+    else status.delete(id);
+    draw();
+  };
+  const scanning = async (id, library) => {
+    if (status.has(id)) return;
+    show(id, 'Starting a scan…');
+    show(id, await scan(library));
+    setTimeout(() => show(id, null), 3500);
+  };
   draw();
 
   return {

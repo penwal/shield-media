@@ -58,9 +58,33 @@ export default async ({ part, ok, signedIn }) => {
     await t.focusIs('Night Ferry');
     await t.key('right', 'ok');
     await t.sees('Harbor Street');
+    // An episode's page: "S1" opens the seasons, and its season's episodes sit below.
+    await t.sees('2 seasons');
+    ok('episode row under an episode', await t.page.evaluate(() => !!document.querySelector('.eps .htrack .card') && !!document.querySelector('.eline .season')));
     await t.shot('episode');
+    await t.key('up');
+    await t.focusIs('S1');
+    await t.key('ok');
+    await t.sees('6 unwatched');
+    await t.shot('episode-seasons');
     await t.key('back');
-    await t.menu('TV Shows');
+    ok('Back closes the seasons on an episode', !(await t.page.evaluate(() => !!document.querySelector('.panel'))));
+    await t.focusIs('S1');
+    await t.key('back');
+    // A long press on a library in the menu has the server scan it.
+    for (let i = 0; i < 12 && !(await t.page.evaluate(() => document.querySelector('.frame').classList.contains('menu-open'))); i += 1) await t.key('left');
+    const go = await t.page.evaluate(() => {
+      const rows = [...document.querySelectorAll('.m-item')];
+      return rows.findIndex((r) => r.innerText.trim().endsWith('TV Shows')) - rows.findIndex((r) => r.classList.contains('focus'));
+    });
+    await t.key(`${go < 0 ? 'up' : 'down'}*${Math.abs(go)}`);
+    await t.hold();
+    await t.sees('Scanning for new files');
+    ok('the server was asked to scan TV Shows', t.server.state.scans.join() === '3', t.server.state.scans.join());
+    await t.shot('scan');
+    await t.wait(3800);
+    ok('the name comes back', (await t.focused()).includes('TV Shows'), await t.focused());
+    await t.key('ok');
     await t.sees('Cold Frame');
     await t.key('down', 'ok');
     // The season being watched sits right under Play, its row opened at the episode that's up next.

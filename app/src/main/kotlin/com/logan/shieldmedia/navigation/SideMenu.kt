@@ -7,6 +7,13 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -70,6 +77,8 @@ fun NavigationDrawerScope.SideMenu(
     modifier: Modifier = Modifier,
     onSelect: (MenuEntry) -> Unit,
     onProfile: () -> Unit,
+    /** Scans a library; returns the line to show in its place for a moment. */
+    onScan: (suspend (MenuEntry) -> String)? = null,
 ) {
     val open = drawerValue == DrawerValue.Open
     Column(
@@ -118,7 +127,7 @@ fun NavigationDrawerScope.SideMenu(
             // One entry per Plex library (Blu-Ray, Movies, TV Shows...), straight from the server.
             if (libraries.isNotEmpty()) {
                 Section(open, "Library")
-                libraries.forEach { MenuItem(it, currentSection, currentFocus, onSelect) }
+                libraries.forEach { MenuItem(it, currentSection, currentFocus, onSelect, onScan) }
             }
 
             Section(open, "Live TV")
@@ -180,11 +189,29 @@ private fun NavigationDrawerScope.MenuItem(
     currentSection: String?,
     currentFocus: FocusRequester,
     onSelect: (MenuEntry) -> Unit,
+    onScan: (suspend (MenuEntry) -> String)? = null,
 ) {
     val selected = currentSection == dest.id
+    // After a long press on a library: what the scan said, in place of the name for a few seconds.
+    var status by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
     NavigationDrawerItem(
         selected = selected,
         onClick = { onSelect(dest) },
+        onLongClick = if (onScan != null && dest.sectionKey != null) {
+            {
+                if (status == null) {
+                    status = "Starting a scan…"
+                    scope.launch {
+                        status = onScan(dest)
+                        delay(3_500)
+                        status = null
+                    }
+                }
+            }
+        } else {
+            null
+        },
         modifier = Modifier
             .height(ItemHeight)
             .then(if (selected) Modifier.focusRequester(currentFocus) else Modifier)
@@ -198,7 +225,7 @@ private fun NavigationDrawerScope.MenuItem(
         colors = menuColors(),
         leadingContent = { ShieldIcon(dest.icon, contentDescription = dest.label, size = 22.dp) },
     ) {
-        Text(dest.label, style = MaterialTheme.typography.titleMedium, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium)
+        Text(status ?: dest.label, style = MaterialTheme.typography.titleMedium, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
     }
 }
 
