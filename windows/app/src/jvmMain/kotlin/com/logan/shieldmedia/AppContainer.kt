@@ -21,7 +21,7 @@ class AppContainer {
     val plexSession = PlexSession(okHttp)
     val plexLibrary = PlexLibrary(plexSession)
     val downloads = DownloadManager(okHttp, plexSession, plexLibrary)
-    val iptv = IptvRepository(okHttp)
+    val iptv = IptvRepository(okHttp).also { it.art.lookup = plexLibrary::backdropFor }
     val iptvVod = IptvVodRepository(iptv)
     val together = WatchTogether(plexSession, plexLibrary, APP_VERSION)
     val updater = com.logan.shieldmedia.update.AppUpdater(okHttp)

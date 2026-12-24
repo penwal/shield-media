@@ -1,6 +1,7 @@
 package com.logan.shieldmedia.iptv.ui
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -106,10 +107,38 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
+/** How far in from the left and bottom the Live page's picture is faded, as a part of its size. */
+internal const val EDGE_LEFT = 0.34f
+internal const val EDGE_BOTTOM = 0.14f
+private const val REVEAL_MS = 320
 private const val CONTROLS_MS = 4_000L
 private const val NUMBER_ENTRY_MS = 1_400L
 private const val MAX_RETRIES = 6
 private val AUDIO_DELAY_STEPS = listOf(-300, -200, -100, -50, 0, 50, 100, 200, 300)
+
+/** The shader that fades the picture's left and bottom edges into the app's background, as a file for mpv (LiveHomeScreen's artwork fades the same way). `reveal` brings the picture up from that background. */
+private fun edgeFadeShader(): String {
+    val file = java.io.File(com.logan.shieldmedia.platform.AppDirs.data, "live-fade.glsl")
+    val text = """
+        //!PARAM reveal
+        //!TYPE float
+        //!MINIMUM 0.0
+        //!MAXIMUM 1.0
+        1.0
+
+        //!HOOK OUTPUT
+        //!BIND HOOKED
+        //!DESC edge fade
+        vec4 hook() {
+            vec4 c = HOOKED_tex(HOOKED_pos);
+            float a = reveal * smoothstep(0.0, $EDGE_LEFT, HOOKED_pos.x) * smoothstep(0.0, $EDGE_BOTTOM, 1.0 - HOOKED_pos.y);
+            c.rgb = mix(vec3(0.0392, 0.0431, 0.0588), c.rgb, a);
+            return c;
+        }
+    """.trimIndent() + "\n"
+    runCatching { if (!file.exists() || file.readText() != text) file.writeText(text) }
+    return file.absolutePath
+}
 
 private enum class LiveOverlay { None, Channels, Options }
 
@@ -329,6 +358,27 @@ fun LivePlayerScreen(
 
     val current = channels.getOrNull(index)
     LaunchedEffect(current) { LiveSession.playing = current }
+    LaunchedEffect(loadGeneration) { LiveSession.ready = false }
+    LaunchedEffect(loaded, buffering, failed) {
+        if (failed != null) LiveSession.ready = false else if (loaded && !buffering) LiveSession.ready = true
+    }
+    // Watched for a while, full screen: it goes in Recently watched.
+    LaunchedEffect(current?.id, minimized) {
+        if (minimized || current == null) return@LaunchedEffect
+        delay(8_000)
+        repo.markWatched(current)
+    }
+    // On the Live page the picture dissolves into it. Nothing can be drawn over the native window,
+    // so mpv does the fading itself.
+    val fade = minimized && LiveSession.faded
+    LaunchedEffect(fade, loaded) { player.setProperty("glsl-shaders", if (fade) edgeFadeShader() else "") }
+    // The show's artwork gives way to it gently.
+    val shown = !LiveSession.slotHidden
+    LaunchedEffect(fade, shown) {
+        if (!fade) return@LaunchedEffect
+        if (!shown) player.setProperty("glsl-shader-opts", "reveal=0")
+        else animate(0f, 1f, animationSpec = tween(REVEAL_MS)) { v, _ -> player.setProperty("glsl-shader-opts", "reveal=%.3f".format(java.util.Locale.ROOT, v)) }
+    }
     val programs = current?.epgId?.let { nowNext[it] }.orEmpty()
     val onNow = programs.firstOrNull { it.isAiring(now) }
     val upNext = programs.firstOrNull { it.start >= (onNow?.stop ?: now) }
@@ -345,7 +395,7 @@ fun LivePlayerScreen(
     var peeking by remember { mutableStateOf(false) }
     LaunchedEffect(breakAds.isEmpty()) { if (breakAds.isEmpty()) peeking = false }
     val covered = breakAds.isNotEmpty() && !peeking && failed == null && current != null
-    LaunchedEffect(muted, covered) { player.setProperty("mute", if (muted || covered) "yes" else "no") }
+    LaunchedEffect(muted, covered, fade) { player.setProperty("mute", if (muted || covered || fade) "yes" else "no") }
     val density = androidx.compose.ui.platform.LocalDensity.current
     LaunchedEffect(covered, overlaySize, minimized) {
         val margins = if (covered && !minimized) with(density) { previewMargins(overlaySize) } else null

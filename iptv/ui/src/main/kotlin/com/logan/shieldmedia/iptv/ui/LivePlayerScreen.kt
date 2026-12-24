@@ -8,6 +8,7 @@ import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -57,6 +58,7 @@ import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.key.Key
@@ -107,6 +109,7 @@ import kotlinx.coroutines.launch
 import java.util.Date
 
 private const val BANNER_MS = 4_000L
+private const val REVEAL_MS = 500
 private const val NUMBER_ENTRY_MS = 1_400L
 private const val MAX_RETRIES = 6
 /** After "watch anyway", how long OK again means "not a commercial". */
@@ -238,6 +241,7 @@ fun LivePlayerScreen(
         failed = null
         retries = 0
         buffering = true
+        LiveSession.ready = false
         val channel = channels[wrapped]
         timeshift.start(channel.streamUrl)
         timeshifted = false
@@ -317,6 +321,10 @@ fun LivePlayerScreen(
 
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
                 paused = !playWhenReady
+            }
+
+            override fun onRenderedFirstFrame() {
+                LiveSession.ready = true
             }
 
             override fun onVideoSizeChanged(size: VideoSize) {
@@ -413,6 +421,23 @@ fun LivePlayerScreen(
 
     val current = channels.getOrNull(index)
     LaunchedEffect(current) { LiveSession.playing = current }
+    LaunchedEffect(failed) { if (failed != null) LiveSession.ready = false }
+    // Watched for a while: it leads "Continue watching live".
+    LaunchedEffect(current?.id, minimized) {
+        if (minimized || current == null) return@LaunchedEffect
+        delay(8_000)
+        repo.markWatched(current)
+    }
+    // On the Live page the picture fades in from the show's artwork and dissolves into the page.
+    val onLivePage = minimized && LiveSession.faded
+    val reveal = remember { Animatable(1f) }
+    LaunchedEffect(onLivePage, LiveSession.slotHidden) {
+        when {
+            !onLivePage -> reveal.snapTo(1f)
+            LiveSession.slotHidden -> reveal.snapTo(0f)
+            else -> reveal.animateTo(1f, tween(REVEAL_MS))
+        }
+    }
     val programs = current?.epgId?.let { nowNext[it] }.orEmpty()
     val onNow = programs.firstOrNull { it.isAiring(now) }
     val upNext = programs.firstOrNull { it.start >= (onNow?.stop ?: now) }
@@ -440,7 +465,7 @@ fun LivePlayerScreen(
             hintVisible = false
         }
     }
-    LaunchedEffect(covered) { player.volume = if (covered) 0f else 1f }
+    LaunchedEffect(covered, onLivePage) { player.volume = if (covered || onLivePage) 0f else 1f }
 
     // Full screen, or in the guide's window (off to the side while a panel covers that),
     // zooming between the two.
@@ -533,6 +558,14 @@ fun LivePlayerScreen(
             )
         }
 
+        if (onLivePage) {
+            Box(Modifier.fillMaxSize().liveEdges()) {
+                Box(Modifier.fillMaxSize().graphicsLayer { alpha = 1f - reveal.value }.background(ShieldColors.Background)) {
+                    AsyncImage(LiveSession.artwork, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                }
+            }
+        }
+
         AnimatedVisibility(visible = covered && current != null && !minimized, enter = fadeIn(tween(350)), exit = fadeOut(tween(700))) {
             current?.let { CommercialCover(it, onNow?.title) }
         }
@@ -558,7 +591,7 @@ fun LivePlayerScreen(
         }
 
         if (buffering && failed == null && current != null && minimized) {
-            Spinner(Modifier.align(Alignment.Center))
+            if (!onLivePage) Spinner(Modifier.align(Alignment.Center))
         } else if (buffering && failed == null && current != null) {
             Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
                 AsyncImage(current.logo, contentDescription = null, contentScale = ContentScale.Fit, modifier = Modifier.size(160.dp, 90.dp))

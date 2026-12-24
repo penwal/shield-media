@@ -87,6 +87,8 @@ class GuideViewModel(private val repo: IptvRepository) : ViewModel() {
         groups = repo.groups(id)
         lockedGroups = repo.lockedGroups(id)
         if (changedPlaylist) filter = ChannelFilter.All
+        // A group turned off in Settings can't stay chosen.
+        (filter as? ChannelFilter.Group)?.let { if (it.name !in groups) filter = ChannelFilter.All }
         val list = repo.channels(id, filter)
         channels = list
         pastLimitMs = maxOf(PAST_LIMIT_MS, (list.maxOfOrNull { it.catchupDays } ?: 0).coerceAtMost(1) * DAY_MS)

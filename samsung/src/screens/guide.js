@@ -1,27 +1,23 @@
-// The live TV guide, its search, and catch-up: iptv/ui/GuideScreen.kt and LiveSearch.kt.
+// The live TV guide: iptv/ui/GuideScreen.kt.
 import { ALL, FAVORITES, groupFilter, guide, iptv } from '../iptv/repository.js';
+import { art } from '../iptv/art.js';
 import { live } from '../iptv/live.js';
-import { PlayerPage } from '../player/screen.js';
 import { clamp, clear, h, icon, img } from '../ui/dom.js';
-import { focus, vscroll } from '../ui/focus.js';
-import { Page, nav } from '../ui/nav.js';
-import { button, chip, dp, listItem, message, panel, pinPad, skeleton, textBox } from '../ui/parts.js';
-import { LivePage } from './live.js';
+import { focus } from '../ui/focus.js';
+import { nav } from '../ui/nav.js';
+import { button, dp, message, panel, skeleton } from '../ui/parts.js';
 import { AddSourcePage } from './sources.js';
+import { TABS, TvPage, airing, logo, time } from './tv.js';
 
 const SLOT = 30 * 60000;
 const SLOTS = 2;
 const WINDOW = SLOT * SLOTS;
 const DAY = 86400000;
 const snap = (t) => t - (t % SLOT);
-export const time = (t) => new Date(t).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
-export const logo = (c, cls = 'lg') => h(`div.${cls}`, null, c.logo && img(c.logo));
-const airing = (p, now = Date.now()) => !!p && now >= p.start && now < p.stop;
-
-export class GuidePage extends Page {
-  constructor() {
+export class GuidePage extends TvPage {
+  constructor(filter = ALL) {
     super('guide');
-    this.filter = ALL;
+    this.filter = filter;
     this.row = 0;
     this.at = Date.now();
     this.from = snap(Date.now());
@@ -29,23 +25,29 @@ export class GuidePage extends Page {
 
   start() {
     this.on(iptv.changed, () => this.reload());
+    this.on(art.changed, () => this.active && this.grid && this.drawSlot());
     this.on(guide.changed, () => this.active && this.grid && this.draw());
     this.on(live.channel, () => this.grid && this.drawPanel());
     this.on(live.state, () => this.grid && this.drawSlot());
     this.every(30000, () => this.active && this.grid && this.draw());
     this.reload();
+    art.load();
   }
+
+  get tab() { return this.filter.key === 'fav' ? 'favorites' : 'guide'; }
 
   reload() {
     const keep = this.channels && this.channels[this.row] && this.channels[this.row].key;
+    // A group turned off in Settings can't stay chosen.
+    if (this.filter.group && !iptv.groups().includes(this.filter.group)) this.filter = ALL;
     const list = iptv.channels(this.filter);
     this.channels = list;
     const prompt = (title, body, label, ok) => {
       this.grid = null;
       nav.hole(null);
-      clear(this.el, message(title, body, button(label, ok, { primary: true })));
+      clear(this.el, this.bar(this.tab), message(title, body, button(label, ok, { primary: true })));
       focus.clear();
-      this.claim();
+      this.claim(this.el.querySelector('.message .f'));
     };
     if (!list) {
       this.grid = null;
@@ -61,6 +63,7 @@ export class GuidePage extends Page {
       const same = list.findIndex((c) => c.key === keep);
       this.row = same >= 0 ? same : clamp(this.row, 0, list.length - 1);
       this.past = list.some((c) => c.catchupDays > 0) ? DAY : 2 * 3600000;
+      if (this.grid && this.built !== this.tab) this.grid = null; // the other tab's name is lit now
       if (!this.grid) this.build();
       this.rows.forEach((r) => r.el.remove());
       this.rows.clear();
@@ -77,17 +80,18 @@ export class GuidePage extends Page {
   }
 
   build() {
+    this.built = this.tab;
+    this.slotKey = null;
     this.rows = new Map();
     this.chipText = h('span');
     this.chip = h('div.chip.label-l.g-chip', { f: { ok: () => this.openGroups() } }, this.chipText);
     this.ruler = h('div.ruler.label-l');
     this.grid = h('div.g-rows', { f: { first: true, ok: () => this.choose(), long: () => this.openMenu(), key: (k) => this.gridKey(k), focus: () => this.draw(), blur: () => setTimeout(() => this.grid && this.active && this.draw(), 0) } });
     this.line = h('div.nowline');
-    this.clock = h('div.title-l');
     this.slot = h('div.slot');
     this.details = h('div.col', { style: 'min-height:0;padding-bottom:1.5rem' });
-    clear(this.el, h('div.guide', null, this.chip, this.ruler, this.grid, this.line,
-      h('div.g-panel', null, h('div.head', null, chip('Search', () => this.openSearch(), { icon: 'search' }), this.clock), this.slot, this.details)));
+    clear(this.el, h('div.guide', null, this.bar(this.tab), this.chip, this.ruler, this.grid, this.line,
+      h('div.g-panel', null, this.slot, this.details)));
     focus.clear();
     this.claim();
   }
@@ -173,15 +177,17 @@ export class GuidePage extends Page {
     this.drawSlot();
   }
 
-  /** The window: the live picture (which is under the page, seen through a hole), or the channel's logo. */
+  /** The window: the live picture (which is under the page, seen through a hole), or the programme's picture or the channel's logo. */
   drawSlot() {
     const c = this.channel;
     const { buffering, failed } = live.state.value;
-    const key = live.on ? `live${buffering}${failed}` : c && c.key;
+    const p = this.program;
+    const picture = c && ((p && art.of(p.title, c)) || (iptv.is247(c.group) && art.ofShow(c)));
+    const key = live.on ? `live${buffering}${failed}` : `${c && c.key} ${picture}`;
     if (key !== this.slotKey || !this.slot.firstChild) {
       this.slotKey = key;
       this.slot.classList.toggle('tv', live.on);
-      clear(this.slot, live.on ? (failed ? h('div.label-m.muted', null, 'Not available') : buffering && h('div.spinner')) : c && c.logo && img(c.logo));
+      clear(this.slot, live.on ? (failed ? h('div.label-m.muted', null, 'Not available') : buffering && h('div.spinner')) : picture ? img(picture, 'pic') : c && c.logo && img(c.logo));
     }
     if (!this.active) return;
     if (!live.on) {
@@ -226,30 +232,12 @@ export class GuidePage extends Page {
     return true;
   }
 
-  key(k) {
-    if (k !== 'search' && k !== 'guide') return false;
-    if (k === 'search' && this.grid && !focus.scopes.length) this.openSearch();
-    return true;
-  }
-
   choose() {
     const c = this.channel;
     const p = this.program;
     const archive = p && iptv.catchupUrl(c, p);
     if (archive) this.archive(c, p, archive);
     else this.watch(c);
-  }
-
-  /** With live TV in the window, OK on another channel plays it there; OK on the same one goes full screen. */
-  watch(c, { full = false, filter = this.filter } = {}) {
-    const there = live.on && !full && live.channel.value.key !== c.key;
-    live.open(c, filter);
-    if (!there) nav.push(new LivePage());
-  }
-
-  archive(c, p, url) {
-    live.stop();
-    nav.push(new PlayerPage(archiveSource(c, p, url)));
   }
 
   resume() {
@@ -293,158 +281,7 @@ export class GuidePage extends Page {
     }));
     this.panel = panel(this.el, 'Channel groups', options, { empty: 'No groups', onClose: () => { this.panel = null; } });
   }
-
-  openMenu() {
-    const c = this.channel;
-    const p = this.program;
-    const archive = p && iptv.catchupUrl(c, p);
-    const set = p && iptv.reminder(c, p);
-    const option = (title, sub, f, selected) => ({ title, sub, selected, ok: () => { this.panel.close(); f(); } });
-    const fav = iptv.favorites.has(c.key);
-    this.panel = panel(this.el, p ? p.title : c.name, [
-      option(`Watch ${c.name}`, 'Live', () => this.watch(c, { full: true })),
-      archive && option('Watch from the start', p.title, () => this.archive(c, p, archive)),
-      p && p.start > Date.now() && option(set ? 'Cancel reminder' : 'Remind me', p.title, () => iptv.toggleReminder(c, p), !!set),
-      option(fav ? 'Remove from favorites' : 'Add to favorites', c.name, () => iptv.toggleFavorite(c), fav),
-    ].filter(Boolean), { onClose: () => { this.panel = null; } });
-  }
-
-  /** The PIN pad over everything. [check](pin) -> right or not; then [done](true), or (false) if it was cancelled. */
-  pin(title, check, done) {
-    const box = h('div.layer', { style: 'background:rgba(10,11,15,.97)' }, h('div.center', { style: 'background:none' }, pinPad(title, async (pin) => {
-      if (!check(pin)) return 'Wrong PIN';
-      this.closeLayer(true);
-      return null;
-    })));
-    this.layer(box, done);
-    focus.first(box);
-  }
-
-  layer(box, done = () => {}) {
-    this.over = { box, done };
-    this.el.append(box);
-    focus.push(box);
-  }
-
-  closeLayer(ok = false) {
-    const { box, done } = this.over;
-    this.over = null;
-    focus.pop(box);
-    box.remove();
-    if (this.grid) focus.set(this.grid);
-    done(ok);
-  }
-
-  back() {
-    if (this.over) this.closeLayer();
-    else if (this.panel) this.panel.close();
-    else return false;
-    return true;
-  }
-
-  // ---- search: channels, and shows in the guide ----
-
-  openSearch() {
-    const results = h('div', { style: 'position:absolute;left:0;right:0;bottom:0;top:6rem;overflow:hidden' });
-    const box = h('div.layer', { style: 'background:var(--bg)' });
-    const intro = () => clear(results, message('Search Live TV', 'Find a channel by name or number, or a show in the TV guide.'));
-    let timer = 0;
-    let asked = '';
-    const field = textBox({ search: true, placeholder: 'Search channels and the TV guide', first: true, onInput: (q) => {
-      clearTimeout(timer);
-      asked = q.trim();
-      if (!asked) {
-        intro();
-        return;
-      }
-      timer = setTimeout(async () => {
-        const mine = asked;
-        const found = await iptv.search(mine);
-        if (mine === asked && this.over && this.over.box === box) this.drawResults(results, found, mine);
-      }, 350);
-    } });
-    box.append(field, results);
-    intro();
-    this.layer(box);
-    focus.set(field);
-    field.input.focus();
-  }
-
-  drawResults(el, { channels, programs }, q) {
-    if (!channels.length && !programs.length) {
-      clear(el, message('No results', `No channel or show in the guide matches “${q}”.`));
-      return;
-    }
-    const now = Date.now();
-    const go = (f) => () => {
-      this.closeLayer();
-      f();
-    };
-    const label = (t) => h('div.seclabel.label-s', null, t);
-    const favorites = iptv.favorites;
-    const list = vscroll(h('div.vtrack', { style: 'padding:0 3.5rem 5rem' },
-      channels.length > 0 && label('Channels'),
-      channels.map((c) => {
-        const p = guide.at(c, now);
-        return listItem(`${c.number}   ${c.name}`, { lead: logo(c), sub: p && p.title ? `Now: ${p.title}` : c.group, ok: go(() => this.watch(c, { full: true, filter: ALL })), trail: favorites.has(c.key) && icon('heart', 'heart') });
-      }),
-      programs.length > 0 && label('In the TV guide'),
-      programs.map(([c, p]) => {
-        const archive = iptv.catchupUrl(c, p, now);
-        const trail = h('span');
-        const status = () => clear(trail, airing(p, now) ? h('div.tag.label-s', null, 'LIVE') : archive ? 'Watch from the start' : iptv.reminder(c, p) ? 'Reminder set' : 'Remind me');
-        status();
-        const watch = go(() => this.watch(c, { full: true, filter: ALL }));
-        return listItem(p.title, {
-          lead: logo(c), sub: `${c.name}  ·  ${when(p, now)}`, trail, long: watch,
-          ok: p.start > now ? () => { iptv.toggleReminder(c, p); status(); } : archive ? go(() => this.archive(c, p, archive)) : watch,
-        });
-      })), dp(120), { onlyWhenHidden: true });
-    clear(el, h('div.vscroll', null, list));
-  }
-
-  close() {
-    nav.hole(null);
-    live.stop();
-  }
 }
 
-/** "On now, until 11:00 PM", "Today 9:30 PM – 11:00 PM", "Tomorrow …", "Friday …". */
-function when(p, now) {
-  if (airing(p, now)) return `On now, until ${time(p.stop)}`;
-  const d = new Date(p.start);
-  const midnight = (t) => new Date(t).setHours(0, 0, 0, 0);
-  const days = Math.round((midnight(p.start) - midnight(now)) / DAY);
-  const name = { 0: 'Today', 1: 'Tomorrow', [-1]: 'Yesterday' }[days] || d.toLocaleDateString('en-US', { weekday: 'long' });
-  return `${name} ${time(p.start)} – ${time(p.stop)}`;
-}
-
-/** A past programme from the provider's archive, for the player screen. */
-function archiveSource(c, p, url) {
-  const track = (kind) => function options() {
-    const pl = this.p;
-    const on = pl.current(kind);
-    const all = kind === 'AUDIO' ? pl.audio() : pl.texts();
-    const list = all.map((t) => ({ title: t.language || `Track ${all.indexOf(t) + 1}`, sub: t.codec, selected: kind === 'AUDIO' ? t.index === on : t.index === this.text, ok: () => {
-      if (kind === 'AUDIO') pl.pickAudio(t.index);
-      else pl.pickText(this.text = t.index);
-    } }));
-    return kind === 'AUDIO' ? list : [{ title: 'Off', selected: this.text == null, ok: () => pl.pickText(this.text = null) }, ...list];
-  };
-  return {
-    title: `${c.name}  ·  ${p.title}`,
-    durationMs: 0,
-    markers: [],
-    text: null,
-    errorHelp: "Your provider's archive may not have this one.",
-    open: async (ms) => ({ url, startMs: ms, label: 'Catch-up', userAgent: iptv.userAgent }),
-    fallback: () => false,
-    seekable: () => true,
-    ready(pl) { this.p = pl; },
-    audio: track('AUDIO'),
-    subtitles: track('TEXT'),
-    report() {},
-    next: async () => null,
-    close() {},
-  };
-}
+TABS.guide = () => new GuidePage();
+TABS.favorites = () => new GuidePage(FAVORITES);

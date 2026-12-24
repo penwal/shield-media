@@ -5,6 +5,7 @@ import android.content.SharedPreferences
 import android.util.Log
 import android.util.Xml
 import okhttp3.OkHttpClient
+import java.io.File
 
 /**
  * The TV app's [IptvRepository] (the live TV code itself is shared with the Windows app): its
@@ -16,6 +17,7 @@ fun IptvRepository(context: Context, okHttp: OkHttpClient): IptvRepository = Ipt
     prefs = SharedPrefs(context, "iptv"),
     newXmlParser = { Xml.newPullParser() },
     logWarning = { tag, message, error -> Log.w(tag, message, error) },
+    artFile = File(context.filesDir, "live-art.tsv"),
 )
 
 /** The TV app's [IptvVodRepository]: where movies and episodes were stopped, kept as before. */

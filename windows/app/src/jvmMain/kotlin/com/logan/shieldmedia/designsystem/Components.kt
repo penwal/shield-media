@@ -57,7 +57,9 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -76,9 +78,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
+import coil3.toBitmap
 import kotlinx.coroutines.launch
 
 private val CardShape = RoundedCornerShape(8.dp)
+private const val GOLD_MS = 180
 
 /**
  * Hover, keyboard focus and press for anything clickable: [onActive] fires when the pointer
@@ -109,11 +113,14 @@ private fun HoverCard(
     modifier: Modifier = Modifier,
     onLongClick: (() -> Unit)? = null,
     onFocused: () -> Unit = {},
+    /** Live TV's cards: a thin gold outline that eases in, instead of the white one. */
+    gold: Boolean = false,
     content: @Composable BoxScope.() -> Unit,
 ) {
     val interaction = remember { MutableInteractionSource() }
     val active = interaction.isActive()
     val pressed by interaction.collectIsPressedAsState()
+    val glow by animateFloatAsState(if (active) 1f else 0f, tween(GOLD_MS, easing = Motion.EaseOut), label = "cardGlow")
     LaunchedEffect(active) { if (active) onFocused() }
     val scale by animateFloatAsState(
         when {
@@ -121,7 +128,7 @@ private fun HoverCard(
             active -> 1.05f
             else -> 1f
         },
-        tween(Motion.FOCUS_MS, easing = Motion.EaseOut),
+        tween(if (gold) GOLD_MS else Motion.FOCUS_MS, easing = Motion.EaseOut),
         label = "cardScale",
     )
     Box(
@@ -133,7 +140,14 @@ private fun HoverCard(
             .shadow(if (active) 18.dp else 0.dp, CardShape, ambientColor = Color.Black, spotColor = Color.Black)
             .clip(CardShape)
             .background(ShieldColors.SurfaceHigh)
-            .then(if (active) Modifier.border(2.dp, ShieldColors.FocusOutline, CardShape) else Modifier)
+            .then(
+                when {
+                    // Drawn over the picture, so it's never hidden under it.
+                    gold -> Modifier.border(1.5.dp, ShieldColors.Accent.copy(alpha = glow), CardShape)
+                    active -> Modifier.border(2.dp, ShieldColors.FocusOutline, CardShape)
+                    else -> Modifier
+                },
+            )
             .hoverable(interaction)
             .shieldClickable(interaction, onClick, onLongClick),
         content = content,
@@ -142,8 +156,9 @@ private fun HoverCard(
 
 /** Shown while an image loads or when there is none: the title, quietly, instead of a blank tile. */
 @Composable
-private fun BoxScope.ImageOrTitle(imageUrl: String?, title: String) {
-    Text(
+private fun BoxScope.ImageOrTitle(imageUrl: String?, title: String, logoUrl: String? = null) {
+    var logoShown by remember(logoUrl) { mutableStateOf(false) }
+    if (!logoShown) Text(
         text = title,
         style = MaterialTheme.typography.labelLarge,
         color = ShieldColors.OnSurfaceFaint,
@@ -158,6 +173,39 @@ private fun BoxScope.ImageOrTitle(imageUrl: String?, title: String) {
             contentScale = ContentScale.Crop,
             modifier = Modifier.fillMaxSize(),
         )
+    } else if (logoUrl != null) {
+        AsyncImage(
+            model = logoUrl,
+            contentDescription = null,
+            contentScale = ContentScale.Fit,
+            onSuccess = { logoShown = true },
+            modifier = Modifier.align(Alignment.Center).fillMaxSize(0.45f),
+        )
+    }
+}
+
+/** A picture on the left, words on the right: something that's coming up. Right-click runs [onLongClick]. */
+@Composable
+fun WideCard(
+    title: String,
+    line: String,
+    subtitle: String,
+    imageUrl: String?,
+    modifier: Modifier = Modifier,
+    logoUrl: String? = null,
+    onFocused: () -> Unit = {},
+    onLongClick: (() -> Unit)? = null,
+    onClick: () -> Unit = {},
+) {
+    HoverCard(onClick = onClick, onLongClick = onLongClick, onFocused = onFocused, gold = true, modifier = modifier.width(372.dp).height(108.dp)) {
+        Row(Modifier.fillMaxSize().background(ShieldColors.Surface), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.fillMaxHeight().aspectRatio(16f / 9f).background(ShieldColors.SurfaceHigh)) { ImageOrTitle(imageUrl, "", logoUrl) }
+            Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
+                Text(title, style = MaterialTheme.typography.titleSmall, color = ShieldColors.OnSurface, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(line, style = MaterialTheme.typography.labelMedium, color = ShieldColors.Accent, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                LogoLine(subtitle, logoUrl)
+            }
+        }
     }
 }
 
@@ -244,9 +292,13 @@ fun LandscapeCard(
     title: String,
     imageUrl: String?,
     modifier: Modifier = Modifier,
+    /** Shown whole, in the middle, when there's no picture (a channel's logo). */
+    logoUrl: String? = null,
     subtitle: String? = null,
     progress: Float? = null,
     badge: String? = null,
+    /** A live channel: its logo goes beside [subtitle], and the outline is gold. */
+    channel: Boolean = false,
     width: Dp = CardSize.Landscape,
     focusModifier: Modifier = Modifier,
     onFocused: () -> Unit = {},
@@ -258,17 +310,59 @@ fun LandscapeCard(
             onClick = onClick,
             onLongClick = onLongClick,
             onFocused = onFocused,
+            gold = channel,
             modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f).then(focusModifier),
         ) {
-            ImageOrTitle(imageUrl, title)
+            ImageOrTitle(imageUrl, title, logoUrl)
             ProgressAndBadge(progress, badge)
         }
-        CardCaption(title, subtitle)
+        CardCaption(title, subtitle, logoUrl.takeIf { channel })
+    }
+}
+
+/** Logos (by address) that can't be seen on the app's background: black or navy ones, made for white paper. */
+private val darkLogos = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
+
+/** Whether hardly any of [image] is bright enough to stand out on the app's background. */
+private fun isDark(image: coil3.Image): Boolean = runCatching {
+    val bitmap = image.toBitmap()
+    var seen = 0
+    var bright = 0
+    for (y in 0 until 24) for (x in 0 until 40) {
+        val c = bitmap.getColor(x * bitmap.width / 40, y * bitmap.height / 24)
+        if ((c ushr 24) < 128) continue
+        seen++
+        val light = 0.299 * (c shr 16 and 255) + 0.587 * (c shr 8 and 255) + 0.114 * (c and 255)
+        if (light > 75) bright++
+    }
+    seen > 0 && bright < seen * 0.2
+}.getOrDefault(false)
+
+/** A channel's small logo, then its name. No gap is left when there's no logo to show. */
+@Composable
+private fun LogoLine(text: String, logoUrl: String?) {
+    var missing by remember(logoUrl) { mutableStateOf(logoUrl.isNullOrBlank()) }
+    var dark by remember(logoUrl) { mutableStateOf(logoUrl != null && darkLogos[logoUrl] == true) }
+    Row(Modifier.padding(top = if (missing) 0.dp else 3.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+        if (!missing) {
+            AsyncImage(
+                model = logoUrl,
+                contentDescription = null,
+                contentScale = ContentScale.Fit,
+                onSuccess = { state -> dark = darkLogos.getOrPut(logoUrl.orEmpty()) { isDark(state.result.image) } },
+                onError = { missing = true },
+                modifier = Modifier
+                    .width(34.dp)
+                    .height(20.dp)
+                    .then(if (dark) Modifier.background(Color.White.copy(alpha = 0.88f), RoundedCornerShape(4.dp)).padding(horizontal = 3.dp, vertical = 2.dp) else Modifier),
+            )
+        }
+        Text(text, style = MaterialTheme.typography.bodySmall, color = ShieldColors.OnSurfaceMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
 @Composable
-private fun CardCaption(title: String, subtitle: String?) {
+private fun CardCaption(title: String, subtitle: String?, logoUrl: String? = null) {
     Column(Modifier.padding(top = 12.dp, start = 2.dp, end = 2.dp)) {
         Text(
             title,
@@ -277,15 +371,7 @@ private fun CardCaption(title: String, subtitle: String?) {
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
-        if (subtitle != null) {
-            Text(
-                subtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = ShieldColors.OnSurfaceMuted,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
+        if (subtitle != null) LogoLine(subtitle, logoUrl)
     }
 }
 
@@ -568,6 +654,7 @@ fun HoverSurface(
     shape: androidx.compose.ui.graphics.Shape = CardShape,
     activeScale: Float = 1.06f,
     borderWidth: Dp = 2.dp,
+    borderColor: Color = ShieldColors.FocusOutline,
     color: Color = ShieldColors.SurfaceHigh,
     content: @Composable BoxScope.() -> Unit,
 ) {
@@ -582,7 +669,7 @@ fun HoverSurface(
             }
             .clip(shape)
             .background(color)
-            .then(if (active) Modifier.border(borderWidth, ShieldColors.FocusOutline, shape) else Modifier)
+            .then(if (active) Modifier.border(borderWidth, borderColor, shape) else Modifier)
             .hoverable(interaction)
             .shieldClickable(interaction, onClick),
         contentAlignment = Alignment.Center,

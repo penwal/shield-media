@@ -362,9 +362,9 @@ async function majorFilmsAroundNow() {
 }
 
 /** A TMDB call, with either kind of key: the short API key, or the long read access token. */
-function tmdb(path, key) {
+export function tmdb(path, key, query = {}) {
   const token = key.startsWith('eyJ');
-  return getJson(withQuery(`${host('tmdb')}/3/${path}`, { api_key: token ? null : key }), { plex: false, headers: token ? { Authorization: `Bearer ${key}` } : {} });
+  return getJson(withQuery(`${host('tmdb')}/3/${path}`, { api_key: token ? null : key, ...query }), { plex: false, headers: token ? { Authorization: `Bearer ${key}` } : {} });
 }
 
 export const checkTmdbKey = (key) => tmdb('configuration', key.trim()).then(() => true, () => false);

@@ -158,17 +158,17 @@ export default async ({ part, ok, signedIn, withTv }) => {
     await t.key('back');
     await t.wait(500);
     a = await av(t);
-    ok('moves to the window without opening again', a.rect[2] < 1000 && a.rect[2] > 300 && a.calls.filter((c) => c === 'open').length === opens, JSON.stringify(a.rect));
+    ok('moves to the window without opening again', a.rect[2] < 1200 && a.rect[2] > 300 && a.calls.filter((c) => c === 'open').length === opens, JSON.stringify(a.rect));
     await t.page.evaluate(() => hide(true));
     await t.wait(200);
     ok('lets go when hidden', (await av(t)).state === 'NONE');
     await t.page.evaluate(() => hide(false));
     await t.wait(600);
     a = await av(t);
-    ok('tunes in again', a.state === 'PLAYING' && a.rect[2] < 1000);
+    ok('tunes in again', a.state === 'PLAYING' && a.rect[2] < 1200);
     // This TV won't play its HLS: the plain stream instead.
     await t.page.evaluate(() => { AV.fail = (u) => u.endsWith('.m3u8'); });
-    await t.key('down', 'ok');
+    await t.key('ok', 'down');
     await t.wait(900);
     a = await av(t);
     ok('falls back to .ts', a.state === 'PLAYING' && a.url.endsWith('.ts'), a.url.slice(-8));

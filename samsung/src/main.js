@@ -5,6 +5,7 @@ import { Plex } from './plex/library.js';
 import { session } from './plex/session.js';
 import { ProfilesPage, SettingsPage } from './screens/account.js';
 import { GuidePage } from './screens/guide.js';
+import { LiveHomePage } from './screens/livehome.js';
 import { LivePage } from './screens/live.js';
 import { ForYouPage, HomePage, LibraryPage, SearchPage, homeReady } from './screens/plex.js';
 import { VaultPage } from './screens/vault.js';
@@ -35,7 +36,7 @@ const menu = makeMenu((id, library) => {
   const room = library && library.type === 'movie' && isPremium(library.title);
   menu.current = room ? 'home' : id;
   const page = room || id === 'home' ? new HomePage() : id === 'search' ? new SearchPage() : id === 'foryou' ? new ForYouPage()
-    : id === 'live' ? new GuidePage() : id === 'settings' ? new SettingsPage() : new LibraryPage(library);
+    : id === 'live' ? new LiveHomePage() : id === 'settings' ? new SettingsPage() : new LibraryPage(library);
   nav.section(page);
   if (room) nav.push(new VaultPage(library));
 }, (library) => {

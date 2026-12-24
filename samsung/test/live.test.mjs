@@ -1,4 +1,13 @@
 export default async ({ part, ok, signedIn, withTv }) => {
+  /** Live TV opens on the Live tab; the guide is the next one. */
+  const openGuide = async (t) => {
+    await t.menu('Live TV');
+    await t.sees('Watch live');
+    await t.key('up', 'right');
+    await t.focusIs('Guide');
+    await t.key('ok');
+    await t.sees('OK');
+  };
   const rectOf = (t) => t.page.evaluate(() => document.querySelector('.slot').getBoundingClientRect().toJSON());
 
   await part('tv-add', { saved: signedIn }, async (t) => {
@@ -32,10 +41,10 @@ export default async ({ part, ok, signedIn, withTv }) => {
     await t.page.keyboard.type('fake');
     await t.page.keyboard.press('Enter');
     await t.key('down*2', 'ok');
-    await t.sees('Atlas Sports 1');
+    await t.sees('Watch live');
     await t.key('back');
     await t.menu('Settings');
-    await t.key('down*5', 'ok');
+    await t.key('down', 'right', 'ok');
     await t.sees('300 channels');
     await t.shot('sources');
     await t.key('down*2', 'ok');
@@ -45,9 +54,81 @@ export default async ({ part, ok, signedIn, withTv }) => {
     ok('source removed', !(await t.text()).includes('300 channels'));
   });
 
-  await part('guide', { saved: withTv }, async (t) => {
+  await part('tv-live', { saved: withTv }, async (t) => {
     await t.home();
     await t.menu('Live TV');
+    await t.sees('On now');
+    await t.sees('Starting soon');
+    await t.focusIs('Watch live');
+    await t.wait(3500);
+    let v = await t.video();
+    ok('the channel at the top plays by itself', v && v.time > 0 && v.rect.width > 700 && v.rect.width < 800 && v.rect.y > 90, JSON.stringify(v));
+    ok('through a hole', await t.page.evaluate(() => !!document.querySelector('.bg.hole.square') && document.querySelector('.lh-stage').classList.contains('tv')));
+    ok('cards have pictures', await t.page.evaluate(() => [...[...document.querySelectorAll('.crow')].find((r) => r.innerText.startsWith('On now')).querySelectorAll('.card img')].filter((i) => i.src.includes('/art/wide/')).length) >= 2);
+    ok('each show once', await t.page.evaluate(() => { const n = [...[...document.querySelectorAll('.crow')].find((r) => r.innerText.startsWith('On now')).querySelectorAll('.card .title-s')].map((e) => e.textContent); return new Set(n).size === n.length; }));
+    await t.sees('Movies on now');
+    await t.sees('News');
+    ok('a film has the picture from its own network', await t.page.evaluate(() => [...[...document.querySelectorAll('.crow')].find((r) => r.innerText.startsWith('Movies on now')).querySelectorAll('.art img')].some((i) => i.src.endsWith('/Cinema.Nine.1.us'))));
+    ok('logos beside channel names', await t.page.evaluate(() => document.querySelectorAll('.card .logoline img.on').length) > 5);
+    await t.shot('top');
+    const first = v.src;
+    await t.key('down', 'right*2');
+    await t.shot('picture');
+    ok('moving on shows the picture first', await t.page.evaluate(() => !document.querySelector('.lh-stage').classList.contains('tv')));
+    await t.wait(2500);
+    v = await t.video();
+    ok('then plays that one', v.src !== first && v.time > 0, JSON.stringify(v));
+    await t.shot('playing');
+    const { src } = v;
+    await t.key('ok');
+    await t.wait(600);
+    v = await t.video();
+    ok('OK goes full screen without loading again', v.src === src && v.rect.width === 1920, JSON.stringify(v));
+    await t.wait(8500);
+    await t.key('back');
+    await t.wait(500);
+    v = await t.video();
+    ok('back to the top of the page, still playing', v.src === src && v.rect.width < 1300, JSON.stringify(v));
+    await t.sees('Continue watching live');
+    const onRow = (title) => t.page.evaluate((x) => { const r = document.querySelector('.focus').closest('.crow'); return !!r && r.innerText.startsWith(x); }, title);
+    const toRow = async (title) => {
+      for (let i = 0; i < 9 && !(await onRow(title)); i += 1) await t.key('down');
+      ok(`reached ${title}`, await onRow(title), await t.focused());
+    };
+    ok('still on the card it was on', await onRow('On now'));
+    await t.key('up*2');
+    await t.focusIs('Watch live');
+    await t.key('right', 'ok');
+    await t.sees('Favorite channels');
+    await t.shot('rows');
+    await toRow('Movies on now');
+    await t.shot('movies');
+    await toRow('Starting soon');
+    await t.shot('soon');
+    await t.sees('Starts at');
+    await t.key('ok');
+    await t.sees('Reminder set');
+    await t.key('down');
+    await t.shot('more');
+    await toRow('24/7 channels');
+    await t.sees('Harbor Street');
+    await t.shot('bottom');
+    await t.key('up*11');
+    await t.focusIs('Live');
+    await t.key('right*2', 'ok');
+    await t.wait(500);
+    await t.shot('favorites');
+    ok('the favorite is in its tab', await t.page.evaluate(() => document.querySelectorAll('.g-row').length) === 1);
+    await t.key('back');
+    await t.menu('Home');
+    await t.wait(300);
+    ok('leaving stops it', !(await t.video()).src);
+    ok('no hole left', await t.page.evaluate(() => !document.querySelector('.bg.hole')));
+  });
+
+  await part('guide', { saved: withTv }, async (t) => {
+    await t.home();
+    await openGuide(t);
     await t.sees('Atlas Sports 1');
     await t.sees('OK to watch Atlas Sports 1');
     await t.wait(800);
@@ -98,7 +179,7 @@ export default async ({ part, ok, signedIn, withTv }) => {
     const slot = await rectOf(t);
     ok('carries on in the window', v.src === third && v.time > before, JSON.stringify(v));
     ok('the picture is in the window', Math.abs(v.rect.x - slot.x) < 2 && Math.abs(v.rect.width - slot.width) < 2 && Math.abs(v.rect.y - slot.y) < 2, `${JSON.stringify(v.rect)} ${JSON.stringify(slot)}`);
-    const below = await t.page.evaluate(() => [document.querySelector('.g-panel .head').getBoundingClientRect().bottom, document.querySelector('.slot').nextSibling.getBoundingClientRect().top]);
+    const below = await t.page.evaluate(() => [document.querySelector('.tv-bar').getBoundingClientRect().bottom, document.querySelector('.slot').nextSibling.getBoundingClientRect().top]);
     ok('nothing overlaps the window', below[0] <= slot.y && below[1] >= slot.bottom && slot.height > 300, JSON.stringify([below, slot]));
     await t.sees('OK for full screen');
     await t.shot('window');
@@ -123,7 +204,7 @@ export default async ({ part, ok, signedIn, withTv }) => {
 
   await part('tv-numbers', { saved: withTv }, async (t) => {
     await t.home();
-    await t.menu('Live TV');
+    await openGuide(t);
     await t.sees('Atlas Sports 1');
     await t.key('ok');
     await t.wait(800);
@@ -139,7 +220,7 @@ export default async ({ part, ok, signedIn, withTv }) => {
 
   await part('tv-fallback', { saved: withTv, setup: (s) => { s.badHls = true; } }, async (t) => {
     await t.home();
-    await t.menu('Live TV');
+    await openGuide(t);
     await t.sees('Atlas Sports 1');
     await t.key('ok');
     await t.wait(2500);
@@ -153,7 +234,7 @@ export default async ({ part, ok, signedIn, withTv }) => {
 
   await part('tv-menu', { saved: withTv }, async (t) => {
     await t.home();
-    await t.menu('Live TV');
+    await openGuide(t);
     await t.sees('Atlas Sports 1');
     await t.wait(700);
     // Favorites.
@@ -195,7 +276,7 @@ export default async ({ part, ok, signedIn, withTv }) => {
 
   await part('tv-lock', { saved: withTv }, async (t) => {
     await t.home();
-    await t.menu('Live TV');
+    await openGuide(t);
     await t.sees('Atlas Sports 1');
     await t.key('up', 'ok');
     await t.key('down*5');
@@ -213,9 +294,38 @@ export default async ({ part, ok, signedIn, withTv }) => {
     await t.shot('opened');
   });
 
+  await part('tv-groups', { saved: withTv }, async (t) => {
+    await t.home();
+    await t.menu('Settings');
+    const downTo = async (label) => {
+      for (let i = 0; i < 40 && !(await t.focused()).includes(label); i += 1) await t.key('down');
+      await t.focusIs(label);
+    };
+    // The 24/7 switch, then one group turned off by hand.
+    await downTo('Channels');
+    await t.key('right');
+    await downTo('Show 24/7 channels');
+    await t.key('ok');
+    await t.sees('4 of 5 on');
+    ok('24/7 groups leave the list', !(await t.text()).includes('24/7 Shows'));
+    await downTo('News');
+    await t.key('ok');
+    await t.sees('3 of 5 on');
+    await t.shot('settings');
+    await openGuide(t);
+    await t.sees('Atlas Sports 1');
+    const text = await t.text();
+    ok('turned-off groups are out of the guide', !text.includes('Beacon News') && !text.includes('Harbor Street'), text.slice(0, 300));
+    await t.key('up', 'ok');
+    await t.sees('Channel groups');
+    const groups = await t.text();
+    ok('and out of the group list', !groups.includes('24/7 Shows') && groups.includes('Kids'), groups.slice(-300));
+    await t.shot('guide');
+  });
+
   await part('tv-m3u', { saved: (u) => ({ ...signedIn, sources: [{ id: 2, name: 'List', type: 'm3u', url: `${u}/list.m3u`, count: 0, lastSync: 0 }], source: 2 }) }, async (t) => {
     await t.home();
-    await t.menu('Live TV');
+    await openGuide(t);
     await t.sees('Atlas Sports 1');
     await t.sees('& More');
     await t.shot('guide');

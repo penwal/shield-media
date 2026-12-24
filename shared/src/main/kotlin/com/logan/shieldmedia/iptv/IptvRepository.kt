@@ -62,8 +62,11 @@ class IptvRepository(
     private val prefs: KeyValuePrefs,
     private val newXmlParser: () -> XmlPullParser,
     private val logWarning: (tag: String, message: String, error: Throwable?) -> Unit = { _, _, _ -> },
+    /** Where pictures for live TV are remembered (LiveArt). */
+    artFile: java.io.File? = null,
 ) {
     internal val http = IptvHttp(okHttp, logWarning)
+    val art = LiveArt(http, artFile)
     private val syncLock = Mutex()
 
     private val _playlists = MutableStateFlow<List<Playlist>>(emptyList())
@@ -229,16 +232,29 @@ class IptvRepository(
 
     // ---- queries for the UI (call off the main thread) ----
 
-    /** Groups A to Z, with the 24/7 loop channels ("24/7 Comedy"...) after the rest, also A to Z. */
-    suspend fun groups(playlistId: Long): List<String> = withContext(Dispatchers.IO) {
+    /**
+     * Every group, for Settings: A to Z, with the 24/7 loop channels ("24/7 Comedy"...) after
+     * the rest, also A to Z.
+     */
+    suspend fun allGroups(playlistId: Long): List<String> = withContext(Dispatchers.IO) {
         store.groups(playlistId).sortedWith(
-            compareBy<String> { TWENTY_FOUR_SEVEN.containsMatchIn(it) }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.trim() },
+            compareBy<String> { is247(it) }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.trim() },
         )
     }
 
-    /** Channels for a screen. Locked groups stay hidden until the parental PIN is entered. */
+    /** The groups the guide offers: every group but the ones turned off in Settings. */
+    suspend fun groups(playlistId: Long): List<String> {
+        val shown = groupShown(playlistId)
+        return allGroups(playlistId).filter(shown)
+    }
+
+    /**
+     * Channels for a screen. Groups turned off in Settings never show; locked groups stay
+     * hidden until the parental PIN is entered.
+     */
     suspend fun channels(playlistId: Long, filter: ChannelFilter): List<Channel> = withContext(Dispatchers.IO) {
-        val list = store.channels(playlistId, filter)
+        val shown = groupShown(playlistId)
+        val list = store.channels(playlistId, filter).filter { shown(it.group) }
         if (unlocked.value || !hasParentalPin) return@withContext list
         val locked = lockedGroups(playlistId)
         if (locked.isEmpty()) list else list.filter { it.group !in locked }
@@ -254,9 +270,10 @@ class IptvRepository(
     suspend fun search(playlistId: Long, query: String, now: Long = System.currentTimeMillis()): LiveSearchResults =
         withContext(Dispatchers.IO) {
             val locked = if (unlocked.value || !hasParentalPin) emptySet() else lockedGroups(playlistId)
-            val channels = store.searchChannels(playlistId, query, limit = 40).filter { it.group !in locked }
+            val shown = groupShown(playlistId)
+            val channels = store.searchChannels(playlistId, query, limit = 40).filter { it.group !in locked && shown(it.group) }
             val programs = store.searchPrograms(playlistId, query, from = now - DAY_MS, limit = 80)
-                .filter { (ch, p) -> ch.group !in locked && (p.stop > now || catchupUrl(ch, p, now) != null) }
+                .filter { (ch, p) -> ch.group !in locked && shown(ch.group) && (p.stop > now || catchupUrl(ch, p, now) != null) }
             // What's on now on each matching channel, for the channel rows.
             val onNow = store.programs(playlistId, channels.mapNotNull { it.epgId }, now, now + 1)
                 .mapValues { (_, list) -> list.firstOrNull { it.isAiring(now) } }
@@ -332,6 +349,51 @@ class IptvRepository(
         prefs.edit().putStringSet("locked_$playlistId", now).apply()
         _dataVersion.value++
     }
+
+    // ---- groups turned off in Settings ----
+
+    /** A "24/7 ..." group: channels that loop one show or movie series nonstop. */
+    fun is247(group: String?): Boolean = group != null && TWENTY_FOUR_SEVEN.containsMatchIn(group)
+
+    /** Off: every 24/7 group stays out of the guide, search and channel flipping. */
+    var show247: Boolean
+        get() = prefs.getBoolean("show_247", true)
+        set(value) {
+            prefs.edit().putBoolean("show_247", value).apply()
+            _dataVersion.value++
+        }
+
+    /** Groups turned off one by one in Settings. */
+    fun hiddenGroups(playlistId: Long): Set<String> = prefs.getStringSet("hidden_$playlistId", emptySet()).orEmpty()
+
+    fun setGroupHidden(playlistId: Long, group: String, hidden: Boolean) {
+        val now = hiddenGroups(playlistId).toMutableSet().apply { if (hidden) add(group) else remove(group) }
+        prefs.edit().putStringSet("hidden_$playlistId", now).apply()
+        _dataVersion.value++
+    }
+
+    private fun groupShown(playlistId: Long): (String?) -> Boolean {
+        val hidden = hiddenGroups(playlistId)
+        val no247 = !show247
+        return { group -> group !in hidden && !(no247 && is247(group)) }
+    }
+
+    // ---- the front page ----
+
+    /** Keys of the channels watched full screen, the latest first. */
+    fun recentChannels(playlistId: Long): List<String> =
+        prefs.getString("recent_$playlistId", null)?.split('\n')?.filter { it.isNotEmpty() }.orEmpty()
+
+    /** [channel] has been watched for a while: it leads Recently watched. */
+    fun markWatched(channel: Channel) {
+        val keys = (listOf(channel.key) + recentChannels(channel.playlistId)).distinct().take(20)
+        prefs.edit().putString("recent_${channel.playlistId}", keys.joinToString("\n")).apply()
+    }
+
+    /** The Live page plays the channel you stop on. */
+    var livePreview: Boolean
+        get() = prefs.getBoolean("live_preview", true)
+        set(value) = prefs.edit().putBoolean("live_preview", value).apply()
 
     // ---- channel direction ----
 

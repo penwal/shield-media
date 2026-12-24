@@ -28,7 +28,11 @@ export class LivePage extends Page {
       this.subs.textContent = text;
       this.subTimer = setTimeout(() => { this.subs.textContent = ''; }, ms);
     };
-    this.on(live.channel, () => live.on && this.banner());
+    this.on(live.channel, () => {
+      this.seen();
+      if (live.on) this.banner();
+    });
+    this.seen();
     this.on(live.state, () => this.status());
     this.on(guide.changed, () => {
       if (this.bannerBox.firstChild) this.drawBanner();
@@ -37,6 +41,13 @@ export class LivePage extends Page {
     this.every(15000, () => this.bannerBox.firstChild && this.drawBanner());
     this.status();
     this.banner();
+  }
+
+  /** Watched for a while: it goes in Continue watching live. */
+  seen() {
+    clearTimeout(this.seenTimer);
+    const c = live.channel.value;
+    if (c) this.seenTimer = setTimeout(() => iptv.watched(c), 8000);
   }
 
   status() {
@@ -211,6 +222,7 @@ export class LivePage extends Page {
   }
 
   close() {
+    clearTimeout(this.seenTimer);
     clearTimeout(this.bannerTimer);
     clearTimeout(this.entryTimer);
     clearTimeout(this.subTimer);

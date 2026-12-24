@@ -3,6 +3,7 @@
 import { createReadStream, readFileSync, statSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { extname, join } from 'node:path';
+import { gzipSync } from 'node:zlib';
 
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.woff2': 'font/woff2', '.png': 'image/png', '.mp4': 'video/mp4', '.webm': 'video/webm' };
 const day = (n) => new Date(Date.now() + n * 86400000).toISOString().slice(0, 10);
@@ -75,6 +76,11 @@ const CHANNELS = Array.from({ length: 300 }, (_, i) => ({ num: i + 1, stream_id:
 const PROGRAMS = ['Morning Desk', 'The Late Crossing', 'Championship Replay', 'Weather Watch', 'Sketch Hour', 'Field Notes', 'Grand Prix Qualifying', 'Kitchen Table'];
 function listings(i) {
   const out = [];
+  // Cinema Nine 1 shows one long film after another.
+  if (i === 2) {
+    for (let t = Math.floor((Date.now() - 5 * 3600000) / 7200000) * 7200000; t < Date.now() + 12 * 3600000; t += 7200000) out.push({ start: t, stop: t + 7200000, title: 'Quiet Water' });
+    return out;
+  }
   const step = [30, 60, 90, 45][i % 4] * 60000;
   for (let t = Math.floor((Date.now() - 5 * 3600000) / 1800000) * 1800000; t < Date.now() + 12 * 3600000; t += step) out.push({ start: t, stop: t + step, title: PROGRAMS[Math.floor(t / step + i) % PROGRAMS.length] });
   return out;
@@ -204,6 +210,9 @@ export function mock({ app, pages, video }) {
       const i = Number(q.get('stream_id')) - 100;
       return send({ epg_listings: i % 9 === 8 ? [] : listings(i).map((p) => ({ title: b64(p.title), description: b64('Live coverage, interviews and the day’s best moments, with a look ahead at what comes next.'), start_timestamp: String(p.start / 1000), stop_timestamp: String(p.stop / 1000) })) });
     }
+    // The free guide pictures come from (titles written its own way), and TMDB's search.
+    if (path === '/art.xml.gz') return send(gzipSync(`<tv>${PROGRAMS.slice(0, 7).map((t) => `<programme channel="x"><title lang="en">Live: ${t}</title><category lang="en">${/Champ|Prix/.test(t) ? 'Sports' : /Desk|Weather/.test(t) ? 'News' : 'Series'}</category><icon src="${self}/art/wide/${encodeURIComponent(t)}?w=960&amp;h=540" /></programme>`).join('')}${['Other.Films.us', 'Cinema.Nine.1.us'].map((c) => `<programme channel="${c}"><title>Quiet Water</title><category>Movie</category><icon src="${self}/art/wide/${c}" /></programme>`).join('')}</tv>`), 'application/gzip');
+    if (path === '/3/search/multi') return send({ results: [{ backdrop_path: null }, { backdrop_path: `/${q.get('query')}` }] });
     if (path === '/list.m3u') return send(`#EXTM3U url-tvg="${self}/guide.xml"\n${CHANNELS.slice(0, 40).map((c, i) => `#EXTINF:-1 tvg-id="${i % 2 ? `ch${i}` : ''}" tvg-logo="${self}/art/logo/${i}" group-title="${GROUPS[i % 5]}",${c.name}\n${self}/live/a/b/${c.stream_id}.ts`).join('\n')}\n`, 'text/plain');
     if (path === '/guide.xml') {
       const at = (t) => `${new Date(t).toISOString().replace(/[-:T]/g, '').slice(0, 14)} +0000`;

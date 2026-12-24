@@ -93,6 +93,8 @@ fun SideMenu(
     profileName: String?,
     profileImage: String?,
     collapsed: Boolean = false,
+    /** Movies & Series from the live TV service (not every service has them). */
+    showVod: Boolean = true,
     modifier: Modifier = Modifier,
     onSelect: (MenuEntry) -> Unit,
     onProfile: () -> Unit,
@@ -180,7 +182,7 @@ fun SideMenu(
 
         Section("Live TV")
         MenuItem(Destination.LiveTv.asEntry(), currentSection, select)
-        MenuItem(Destination.IptvVod.asEntry(), currentSection, select)
+        if (showVod) MenuItem(Destination.IptvVod.asEntry(), currentSection, select)
 
         Spacer(Modifier.weight(1f))
         Section("Account")

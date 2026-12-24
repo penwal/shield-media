@@ -24,7 +24,11 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -107,9 +111,14 @@ fun LiveGuideScreen(
     onPlayArchive: ArchivePlayHandler = { _, _ -> },
 ) {
     val vm = viewModel(key = "guide") { GuideViewModel(repo) }
+    val home = viewModel(key = "live-home") { LiveHomeViewModel(repo) }
+    var onHome by rememberSaveable { mutableStateOf(true) }
+    var searchOpen by remember { mutableStateOf(false) }
+    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     val channels = vm.channels
+    val tab = if (onHome) LiveTab.Live else if (vm.filter == ChannelFilter.Favorites) LiveTab.Favorites else LiveTab.Guide
 
-    // Back from full-screen live TV shrinks it into the guide's window; leaving the guide ends it.
+    // Back from full-screen live TV shrinks it into the page's window; leaving Live TV ends it.
     DisposableEffect(Unit) {
         LiveSession.guideShowing = true
         onDispose {
@@ -118,34 +127,145 @@ fun LiveGuideScreen(
             if (LiveSession.minimized) LiveSession.close()
         }
     }
+    // Clock tick for the now-line, progress bars and "live" states.
+    LaunchedEffect(Unit) {
+        while (true) {
+            now = System.currentTimeMillis()
+            delay(15_000)
+        }
+    }
 
-    when {
-        channels == null -> Column(Modifier.fillMaxSize().padding(top = 200.dp)) { SkeletonRow(landscape = true) }
-        vm.playlistId == 0L -> MessageState(
+    // With live TV in the guide's window, clicking another channel plays it there; clicking the
+    // channel that's playing goes full screen. Otherwise it goes straight to full screen.
+    fun watchLive(ch: Channel, filter: ChannelFilter, fullScreen: Boolean) {
+        val inWindow = LiveSession.request != null && LiveSession.minimized
+        when {
+            inWindow && !fullScreen && LiveSession.playing?.id != ch.id -> LiveSession.change(ch.playlistId, filter, ch.id)
+            inWindow -> LiveSession.open(ch.playlistId, filter, ch.id)
+            else -> onPlay(ch, filter)
+        }
+    }
+    fun watchArchive(uri: String, title: String) {
+        LiveSession.close()
+        onPlayArchive(uri, title)
+    }
+    fun closeSearch() {
+        searchOpen = false
+        vm.clearSearch()
+    }
+    fun openTab(to: LiveTab) {
+        closeSearch()
+        onHome = to == LiveTab.Live
+        when (to) {
+            LiveTab.Live -> Unit
+            LiveTab.Guide -> if (vm.filter == ChannelFilter.Favorites) vm.selectFilter(ChannelFilter.All)
+            LiveTab.Favorites -> vm.selectFilter(ChannelFilter.Favorites)
+        }
+    }
+
+    if (channels != null && vm.playlistId == 0L) {
+        MessageState(
             "Add your Live TV",
             "Sign in with an Xtream Codes account or add an M3U playlist to see channels and the TV guide here.",
             action = { PrimaryButton("Add a source", onClick = onAddSource) },
         )
-        channels.isEmpty() -> MessageState(
-            if (vm.filter == ChannelFilter.Favorites) "No favorites yet" else "No channels",
-            if (vm.filter == ChannelFilter.Favorites) "Right-click a channel in the guide to add it here." else "This source has no channels in \"${vm.filter.label}\".",
-            action = { PrimaryButton("Show all channels", onClick = { vm.selectFilter(ChannelFilter.All) }) },
-        )
-        else -> Guide(vm, channels, onPlay, onPlayArchive)
+        return
+    }
+    Column(
+        Modifier.fillMaxSize().onPreviewKeyEvent { event ->
+            // Ctrl+F searches, from anywhere in Live TV.
+            (event.type == KeyEventType.KeyDown && event.isCtrlPressed && event.key == Key.F).also { if (it) searchOpen = true }
+        },
+    ) {
+        LiveTabs(tab, now, onSelect = ::openTab, onSearch = { searchOpen = true })
+        Box(Modifier.weight(1f)) {
+            when {
+                channels == null -> Column(Modifier.fillMaxSize().padding(top = 200.dp)) { SkeletonRow(landscape = true) }
+                onHome -> LiveHome(
+                    home, repo, now, covered = searchOpen,
+                    onWatch = { card, filter -> watchLive(card.channel, filter, fullScreen = true) },
+                    onOpenGuide = { openTab(LiveTab.Guide) },
+                )
+                channels.isEmpty() -> MessageState(
+                    if (vm.filter == ChannelFilter.Favorites) "No favorites yet" else "No channels",
+                    if (vm.filter == ChannelFilter.Favorites) "Right-click a channel in the guide to add it here." else "This source has no channels in \"${vm.filter.label}\".",
+                    action = { PrimaryButton("Show all channels", onClick = { vm.selectFilter(ChannelFilter.All) }) },
+                )
+                else -> Guide(vm, repo, channels, now, searchOpen, ::watchLive, ::watchArchive)
+            }
+            if (searchOpen) {
+                LiveSearch(
+                    vm = vm,
+                    now = now,
+                    onPlay = { ch, filter ->
+                        closeSearch()
+                        watchLive(ch, filter, fullScreen = true)
+                    },
+                    onPlayArchive = { uri, title ->
+                        closeSearch()
+                        watchArchive(uri, title)
+                    },
+                )
+            }
+        }
+    }
+    BackHandler(enabled = searchOpen) { closeSearch() }
+}
+
+private enum class LiveTab { Live, Guide, Favorites }
+
+/** Live, Guide and Favorites across the top, with search and the clock. */
+@Composable
+private fun LiveTabs(tab: LiveTab, now: Long, onSelect: (LiveTab) -> Unit, onSearch: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().height(60.dp).padding(start = 32.dp, end = 28.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        LiveTab.entries.forEach { t ->
+            val interaction = remember { MutableInteractionSource() }
+            val hovered by interaction.collectIsHoveredAsState()
+            Column(
+                Modifier.hoverable(interaction).shieldClickable(interaction, { onSelect(t) }).padding(horizontal = 16.dp).width(IntrinsicSize.Max),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text(
+                    t.name,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = if (t == tab || hovered) ShieldColors.OnSurface else ShieldColors.OnSurfaceMuted,
+                    modifier = Modifier.padding(vertical = 5.dp),
+                )
+                Box(Modifier.fillMaxWidth().height(3.dp).background(if (t == tab) ShieldColors.Accent else Color.Transparent, RoundedCornerShape(2.dp)))
+            }
+        }
+        Spacer(Modifier.weight(1f))
+        ShieldChip(selected = false, onClick = onSearch) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                ShieldIcon(ShieldIcons.Search, contentDescription = null, size = 16.dp)
+                Text("Search")
+            }
+        }
+        Text(formatClock(now), style = MaterialTheme.typography.titleLarge, color = ShieldColors.OnSurface, modifier = Modifier.padding(start = 14.dp))
     }
 }
 
 @Composable
-private fun Guide(vm: GuideViewModel, channels: List<Channel>, onPlay: LivePlayHandler, onPlayArchive: ArchivePlayHandler) {
+private fun Guide(
+    vm: GuideViewModel,
+    repo: IptvRepository,
+    channels: List<Channel>,
+    now: Long,
+    searchOpen: Boolean,
+    onWatch: (Channel, ChannelFilter, Boolean) -> Unit,
+    watchArchive: (String, String) -> Unit,
+) {
     val gridFocus = remember { FocusRequester() }
     val chipFocus = remember { FocusRequester() }
     var gridFocused by remember { mutableStateOf(false) }
     var groupPanel by remember { mutableStateOf(false) }
     var programMenu by remember { mutableStateOf(false) }
-    var searchOpen by remember { mutableStateOf(false) }
     var pinPrompt by remember { mutableStateOf<PinPrompt?>(null) }
     var pinError by remember { mutableStateOf<String?>(null) }
-    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var longPressHandled by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
 
@@ -167,13 +287,6 @@ private fun Guide(vm: GuideViewModel, channels: List<Channel>, onPlay: LivePlayH
     LaunchedEffect(groupPanel, programMenu, pinPrompt, searchOpen) {
         LiveSession.slotHidden = groupPanel || programMenu || pinPrompt != null || searchOpen
     }
-    // Clock tick for the now-line and "live" states.
-    LaunchedEffect(Unit) {
-        while (true) {
-            now = System.currentTimeMillis()
-            delay(30_000)
-        }
-    }
     // Arrow keys keep the focused row on screen (the mouse wheel scrolls freely).
     LaunchedEffect(vm.focusedRow) {
         val visible = listState.layoutInfo.visibleItemsInfo
@@ -185,21 +298,7 @@ private fun Guide(vm: GuideViewModel, channels: List<Channel>, onPlay: LivePlayH
     LaunchedEffect(firstVisible, vm.windowStart, channels) {
         vm.ensurePrograms((firstVisible - 6)..(firstVisible + 30))
     }
-    // With live TV in the guide's window, clicking another channel plays it there; clicking the
-    // channel that's playing goes full screen. Otherwise it goes straight to full screen.
-    fun watchLive(ch: Channel, filter: ChannelFilter = vm.filter, fullScreen: Boolean = false) {
-        val inWindow = LiveSession.request != null && LiveSession.minimized
-        when {
-            inWindow && !fullScreen && LiveSession.playing?.id != ch.id -> LiveSession.change(ch.playlistId, filter, ch.id)
-            inWindow -> LiveSession.open(ch.playlistId, filter, ch.id)
-            else -> onPlay(ch, filter)
-        }
-    }
-
-    fun watchArchive(uri: String, title: String) {
-        LiveSession.close()
-        onPlayArchive(uri, title)
-    }
+    fun watchLive(ch: Channel, fullScreen: Boolean = false) = onWatch(ch, vm.filter, fullScreen)
 
     // Clicking a programme plays it: catch-up from the start if it has ended, otherwise live.
     fun playFocused() {
@@ -213,31 +312,16 @@ private fun Guide(vm: GuideViewModel, channels: List<Channel>, onPlay: LivePlayH
         }
     }
 
-    fun closeSearch() {
-        searchOpen = false
-        vm.clearSearch()
-    }
+    DisposableEffect(Unit) { onDispose { LiveSession.slot = null } }
 
-    Box(
-        Modifier.fillMaxSize().onPreviewKeyEvent { event ->
-            // Ctrl+F searches, from anywhere in the guide.
-            if (event.type == KeyEventType.KeyDown && event.isCtrlPressed && event.key == Key.F && pinPrompt == null) {
-                groupPanel = false
-                programMenu = false
-                searchOpen = true
-                true
-            } else {
-                false
-            }
-        },
-    ) {
+    Box(Modifier.fillMaxSize()) {
         BoxWithConstraints(Modifier.fillMaxSize()) {
             // The preview grows with the window.
             val panelWidth = (maxWidth * 0.3f).coerceIn(360.dp, 560.dp)
             Row(Modifier.fillMaxSize()) {
                 Column(Modifier.weight(1f).fillMaxHeight()) {
                     Row(
-                        Modifier.fillMaxWidth().padding(start = GuideStart, top = 20.dp, bottom = 6.dp),
+                        Modifier.fillMaxWidth().padding(start = GuideStart, top = 4.dp, bottom = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         ShieldChip(
@@ -302,9 +386,8 @@ private fun Guide(vm: GuideViewModel, channels: List<Channel>, onPlay: LivePlayH
                     }
                 }
                 GuidePanel(
-                    vm, now, gridFocused, panelWidth,
+                    vm, repo, now, gridFocused, panelWidth,
                     onFullScreen = { LiveSession.playing?.let { watchLive(it, fullScreen = true) } },
-                    onSearch = { searchOpen = true },
                 )
             }
         }
@@ -435,22 +518,6 @@ private fun Guide(vm: GuideViewModel, channels: List<Channel>, onPlay: LivePlayH
             }
         }
 
-        if (searchOpen) {
-            LiveSearch(
-                vm = vm,
-                now = now,
-                onPlay = { ch, filter ->
-                    closeSearch()
-                    watchLive(ch, filter, fullScreen = true)
-                },
-                onPlayArchive = { uri, title ->
-                    closeSearch()
-                    watchArchive(uri, title)
-                },
-            )
-        }
-
-        BackHandler(enabled = searchOpen) { closeSearch() }
         BackHandler(enabled = groupPanel && pinPrompt == null) { groupPanel = false }
         BackHandler(enabled = programMenu) { programMenu = false }
         LaunchedEffect(groupPanel, programMenu, pinPrompt, searchOpen) {
@@ -466,10 +533,10 @@ private fun Guide(vm: GuideViewModel, channels: List<Channel>, onPlay: LivePlayH
 
 /**
  * The right-hand column: the clock, the live preview (the player draws itself over that spot,
- * see LiveSession) or the focused channel's logo, then the focused programme in detail.
+ * see LiveSession) or the focused programme's picture or channel's logo, then the focused programme in detail.
  */
 @Composable
-private fun GuidePanel(vm: GuideViewModel, now: Long, gridFocused: Boolean, width: Dp, onFullScreen: () -> Unit, onSearch: () -> Unit) {
+private fun GuidePanel(vm: GuideViewModel, repo: IptvRepository, now: Long, gridFocused: Boolean, width: Dp, onFullScreen: () -> Unit) {
     val channel = vm.focusedChannel()
     val program = vm.focusedProgram()?.takeIf { it.title.isNotEmpty() }
     val live = LiveSession.request != null
@@ -479,22 +546,12 @@ private fun GuidePanel(vm: GuideViewModel, now: Long, gridFocused: Boolean, widt
         Modifier
             .width(width + 20.dp + 28.dp)
             .fillMaxHeight()
-            .padding(start = 20.dp, end = 28.dp, top = 20.dp),
+            .padding(start = 20.dp, end = 28.dp, top = 4.dp),
     ) {
-        // Timeline and search controls, then the clock.
         Row(Modifier.fillMaxWidth().height(40.dp), verticalAlignment = Alignment.CenterVertically) {
             TimeButton(Icons.Filled.ChevronLeft, "Earlier") { vm.shiftWindow(forward = false) }
             ShieldChip(selected = false, onClick = { vm.jumpToNow() }) { Text("Now") }
             TimeButton(Icons.Filled.ChevronRight, "Later") { vm.shiftWindow(forward = true) }
-            Spacer(Modifier.width(8.dp))
-            ShieldChip(selected = false, onClick = onSearch) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    ShieldIcon(ShieldIcons.Search, contentDescription = null, size = 16.dp)
-                    Text("Search")
-                }
-            }
-            Spacer(Modifier.weight(1f))
-            Text(formatClock(now), style = MaterialTheme.typography.titleLarge, color = ShieldColors.OnSurface)
         }
         Spacer(Modifier.height(10.dp))
         Box(
@@ -505,7 +562,13 @@ private fun GuidePanel(vm: GuideViewModel, now: Long, gridFocused: Boolean, widt
                 .onGloballyPositioned { LiveSession.slot = it.boundsInRoot() },
             contentAlignment = Alignment.Center,
         ) {
-            if (!live && channel != null) {
+            val pictures by repo.art.version.collectAsState()
+            val picture = remember(channel, program, pictures) {
+                repo.art.of(program?.title, channel) ?: channel?.takeIf { repo.is247(it.group) }?.let(repo.art::ofShow)
+            }
+            if (!live && picture != null) {
+                AsyncImage(picture, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(8.dp)))
+            } else if (!live && channel != null) {
                 AsyncImage(
                     model = channel.logo,
                     contentDescription = null,

@@ -16,6 +16,7 @@ import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -165,7 +166,7 @@ fun OptionsPanel(title: String, rows: List<PanelRow>, emptyText: String, modifie
         if (options.isEmpty()) {
             Text(emptyText, color = ShieldColors.OnSurfaceMuted, modifier = Modifier.padding(16.dp))
         }
-        LazyColumn(Modifier.fadingEdges(top = 16.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        LazyColumn(Modifier.fadingEdges(top = 16.dp), contentPadding = PaddingValues(bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             items(rows) { row ->
                 when (row) {
                     is PanelRow.Header -> Text(

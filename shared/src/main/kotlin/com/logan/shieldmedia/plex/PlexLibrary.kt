@@ -388,6 +388,14 @@ class PlexLibrary(private val session: PlexSession) {
         return withReleaseDates(listOf(found.copy(ratingKey = ratingKey, studio = major))).first()
     }
 
+    /** A wide picture for a show or film by name, for live TV's 24/7 channels. Null without a TMDB key. */
+    suspend fun backdropFor(name: String): String? {
+        val key = session.tmdbKey() ?: return null
+        val results = tmdb("search/multi", key, mapOf("query" to name))?.get("results") as? kotlinx.serialization.json.JsonArray ?: return null
+        return results.firstNotNullOfOrNull { ((it as? JsonObject)?.get("backdrop_path") as? kotlinx.serialization.json.JsonPrimitive)?.takeIf { p -> p.isString }?.content }
+            ?.let { "https://image.tmdb.org/t/p/w780$it" }
+    }
+
     /** TMDB id -> (when fetched, US theatrical, digital and Blu-ray/DVD dates as yyyy-MM-dd). */
     private val releaseDatesCache = ConcurrentHashMap<String, Pair<Long, ReleaseDates>>()
 
@@ -397,10 +405,11 @@ class PlexLibrary(private val session: PlexSession) {
     suspend fun checkTmdbKey(key: String): Boolean = runCatching { tmdb("configuration", key.trim()) != null }.getOrDefault(false)
 
     /** A TMDB API call. Takes either kind of key: the short API key, or the long read access token. */
-    private suspend fun tmdb(path: String, key: String): JsonObject? {
+    private suspend fun tmdb(path: String, key: String, query: Map<String, String> = emptyMap()): JsonObject? {
         val token = key.startsWith("eyJ")
         val url = "https://api.themoviedb.org/3/$path".toHttpUrl().newBuilder()
             .apply { if (!token) addQueryParameter("api_key", key) }
+            .apply { query.forEach { (k, v) -> addQueryParameter(k, v) } }
             .build()
         val headers = buildMap {
             put("Accept", "application/json")

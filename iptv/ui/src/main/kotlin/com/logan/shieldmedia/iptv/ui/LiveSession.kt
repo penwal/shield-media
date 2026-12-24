@@ -46,12 +46,25 @@ object LiveSession {
     /** The channel on now (set by the player). */
     var playing by mutableStateOf<Channel?>(null)
 
+    /** The channel has a picture (it's past connecting). */
+    var ready by mutableStateOf(false)
+    /** On the Live page: the picture is silent, and its left and bottom edges dissolve into it. */
+    var faded by mutableStateOf(false)
+    /** The Live page's artwork, which the picture fades in from. */
+    var artwork by mutableStateOf<String?>(null)
+
     private var seq = 0
 
     /** Full screen on [channelId]; the same player carries on if it's already on this source. */
     fun open(playlistId: Long, filter: ChannelFilter, channelId: Long) {
         request = Request(playlistId, filter, channelId, ++seq)
         minimized = false
+    }
+
+    /** Plays [channelId] small, in the Live page's picture. */
+    fun preview(playlistId: Long, filter: ChannelFilter, channelId: Long) {
+        request = Request(playlistId, filter, channelId, ++seq)
+        minimized = true
     }
 
     /** Another channel, staying in the guide's window. */
@@ -68,6 +81,7 @@ object LiveSession {
         request = null
         minimized = false
         playing = null
+        ready = false
     }
 }
 

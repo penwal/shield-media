@@ -145,9 +145,9 @@ export const nav = {
     else if (!focus.first(this.top.el)) focus.clear();
   },
 
-  /** Cuts a hole in the app's background for the video underneath; {x, y, w, h}, or null for none. */
+  /** Cuts a hole in the app's background for the video underneath; {x, y, w, h, square}, or null for none. */
   hole(r) {
-    this.bg.className = r ? 'bg hole' : 'bg';
+    this.bg.className = r ? `bg hole${r.square ? ' square' : ''}` : 'bg';
     this.bg.style.cssText = r ? `left:${r.x}px;top:${r.y}px;width:${r.w}px;height:${r.h}px` : '';
   },
 

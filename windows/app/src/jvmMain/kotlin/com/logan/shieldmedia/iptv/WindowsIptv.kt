@@ -15,6 +15,7 @@ fun IptvRepository(okHttp: OkHttpClient): IptvRepository = IptvRepository(
     prefs = SimplePrefs("iptv"),
     newXmlParser = { KXmlParser() },
     logWarning = { tag, message, error -> Log.w(tag, message, error) },
+    artFile = java.io.File(com.logan.shieldmedia.platform.AppDirs.data, "live-art.tsv"),
 )
 
 /** The Windows app's [IptvVodRepository]: where movies and episodes were stopped, kept as before. */

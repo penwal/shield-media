@@ -3,6 +3,7 @@ package com.logan.shieldmedia.player
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.padding
@@ -72,7 +73,7 @@ fun OptionsPanel(title: String, rows: List<PanelRow>, emptyText: String) {
         if (options.isEmpty()) {
             Text(emptyText, color = ShieldColors.OnSurfaceMuted, modifier = Modifier.padding(12.dp))
         }
-        LazyColumn(Modifier.fadingEdges(top = 16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        LazyColumn(Modifier.fadingEdges(top = 16.dp), contentPadding = PaddingValues(bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             itemsIndexed(rows) { _, row ->
                 when (row) {
                     is PanelRow.Header -> Text(

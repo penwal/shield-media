@@ -32,7 +32,7 @@ class AppContainer(app: Application) {
     val settings = SettingsRepository(app)
     val plexSession = PlexSession(app, okHttp)
     val plexLibrary = PlexLibrary(plexSession)
-    val iptv = IptvRepository(app, okHttp)
+    val iptv = IptvRepository(app, okHttp).also { it.art.lookup = plexLibrary::backdropFor }
     val iptvVod = IptvVodRepository(app, iptv)
     val updater = AppUpdater(app, okHttp)
     val together = WatchTogether(

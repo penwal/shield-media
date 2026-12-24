@@ -1,6 +1,10 @@
 package com.logan.shieldmedia.iptv
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -117,6 +121,41 @@ class IptvVodRepository(private val iptv: IptvRepository, private val progressPr
         }
         listCache[key] = list
         list
+    }
+
+    private val _hasTitles = MutableStateFlow(false)
+
+    /** Whether the active source has any movies or series; the menu only shows the section if so. */
+    val hasTitles: StateFlow<Boolean> = _hasTitles.asStateFlow()
+
+    /** Brings [hasTitles] up to date: the last answer for this source at once, then the service's own. */
+    suspend fun checkTitles() {
+        val p = activeXtream()
+        if (p == null) {
+            _hasTitles.value = false
+            return
+        }
+        val key = "has_titles_${p.id}"
+        val known = progressPrefs.getString(key, null)
+        _hasTitles.value = known == "true"
+        val found = try {
+            VodKind.entries.any { hasTitles(it) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // No answer: keep the last one, and never hide a section that was never checked.
+            _hasTitles.value = known != "false"
+            return
+        }
+        progressPrefs.edit().putString(key, found.toString()).apply()
+        _hasTitles.value = found
+    }
+
+    /** Some services list categories with nothing in them, so this looks for an actual title. */
+    private suspend fun hasTitles(kind: VodKind): Boolean {
+        val first = categories(kind).firstOrNull() ?: return false
+        // The whole list (which can be huge) only when the first category is empty.
+        return items(kind, first.id).isNotEmpty() || items(kind, null).isNotEmpty()
     }
 
     suspend fun movieDetails(item: VodItem): VodDetails = withContext(Dispatchers.IO) {

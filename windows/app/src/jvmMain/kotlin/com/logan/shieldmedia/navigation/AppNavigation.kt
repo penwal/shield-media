@@ -407,6 +407,12 @@ private fun MainScaffold(
         (Destination.entries.any { it.route == currentRoute } || currentRoute.startsWith("library/"))
     LaunchedEffect(currentRoute) { if (isTopLevel) lastSection = currentRoute!! }
 
+    // Movies & Series is only in the menu when the live TV source has some.
+    val showVod by container.iptvVod.hasTitles.collectAsState()
+    val iptvSources by container.iptv.playlists.collectAsState()
+    val iptvActive by container.iptv.activePlaylistId.collectAsState()
+    val iptvSource = iptvSources.firstOrNull { it.id == iptvActive }
+    LaunchedEffect(iptvSource?.id, iptvSource?.lastSync) { container.iptvVod.checkTitles() }
     val plexState by container.plexSession.state.collectAsState()
     // Current profile's name and avatar for the menu (Home profile if switched, else the account).
     // Like the libraries, the last one found stays put through reconnects and failed requests.
@@ -484,6 +490,7 @@ private fun MainScaffold(
             profileName = profile?.first,
             profileImage = profile?.second,
             collapsed = true,
+            showVod = showVod,
             // Over the screen, so it can open across it.
             modifier = Modifier.zIndex(1f),
             onSelect = { dest ->

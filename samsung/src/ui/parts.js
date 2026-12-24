@@ -102,6 +102,40 @@ export function backdrop() {
   return el;
 }
 
+/** Logo address -> whether it's too dark to see on the app's background. */
+const darkLogos = new Map();
+function isDark(url) {
+  if (!darkLogos.has(url)) {
+    // Read as a file: a page can't look into another site's picture.
+    darkLogos.set(url, fetch(url).then((r) => r.blob()).then((b) => createImageBitmap(b)).then((pic) => {
+      const c = document.createElement('canvas');
+      c.width = 40;
+      c.height = 24;
+      const g = c.getContext('2d');
+      g.drawImage(pic, 0, 0, 40, 24);
+      const d = g.getImageData(0, 0, 40, 24).data;
+      let seen = 0;
+      let bright = 0;
+      for (let i = 0; i < d.length; i += 4) {
+        if (d[i + 3] < 128) continue;
+        seen += 1;
+        if (0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2] > 75) bright += 1;
+      }
+      return seen > 0 && bright < seen * 0.2;
+    }).catch(() => false));
+  }
+  return darkLogos.get(url);
+}
+
+/** A channel's small logo, then its name. No gap is left when there's no logo to show. */
+export function logoLine(words, url) {
+  const pic = img(url);
+  if (pic) {
+    pic.addEventListener('load', async () => pic.classList.toggle('dark', await isDark(url)));
+  }
+  return h('div.logoline.body-s.muted', null, pic, h('span.one', null, words));
+}
+
 export const message = (title, body, action) =>
   h('div.message', null, h('div.headline-s', null, title), body && h('div.body-l', null, body), action);
 

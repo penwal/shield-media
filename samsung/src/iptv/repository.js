@@ -25,7 +25,7 @@ function db() {
     r.onerror = () => reject(r.error);
   });
 }
-async function saved(mode, f) {
+export async function saved(mode, f) {
   const d = await db();
   return new Promise((resolve, reject) => {
     const t = d.transaction('channels', mode);
@@ -140,6 +140,8 @@ export const iptv = {
     store.set('sources', this.sources.value);
     store.set(`fav:${id}`, null);
     store.set(`locked:${id}`, null);
+    store.set(`hidden:${id}`, null);
+    store.set(`recent:${id}`, null);
     await saved('readwrite', (s) => s.delete(id)).catch(() => {});
     if (id === this.activeId) {
       store.set('source', 0);
@@ -149,18 +151,49 @@ export const iptv = {
 
   // ---- what screens show ----
 
-  /** Null while loading. Locked groups stay hidden until the parental PIN has been entered. */
+  /**
+   * Null while loading. Groups turned off in Settings never show; locked groups stay hidden
+   * until the parental PIN has been entered.
+   */
   channels(filter = ALL) {
     if (!this.all) return null;
     const locked = this.hasPin && !this.unlocked ? this.locked : null;
     const favorites = filter === FAVORITES || filter.key === 'fav' ? this.favorites : null;
-    return this.all.filter((c) => (!locked || !locked.has(c.group)) && (!favorites || favorites.has(c.key)) && (!filter.group || c.group === filter.group));
+    const shown = this.shownTest();
+    return this.all.filter((c) => shown(c.group) && (!locked || !locked.has(c.group)) && (!favorites || favorites.has(c.key)) && (!filter.group || c.group === filter.group));
   },
 
-  /** A to Z, with the 24/7 loop channels after the rest. */
-  groups() {
-    const loops = (g) => (/\b24\s*[/x-]\s*7\b/i.test(g) ? 1 : 0);
+  /** Every group, for Settings: A to Z, with the 24/7 loop channels after the rest. */
+  allGroups() {
+    const loops = (g) => (this.is247(g) ? 1 : 0);
     return [...new Set((this.all || []).map((c) => c.group))].sort((a, b) => loops(a) - loops(b) || a.trim().localeCompare(b.trim(), 'en', { sensitivity: 'base' }));
+  },
+  /** The groups the guide offers: every group but the ones turned off in Settings. */
+  groups() { return this.allGroups().filter(this.shownTest()); },
+
+  // ---- groups turned off in Settings ----
+
+  /** A "24/7 ..." group: channels that loop one show or movie series nonstop. */
+  is247: (group) => /\b24\s*[/x-]\s*7\b/i.test(group || ''),
+  /** Off: every 24/7 group stays out of the guide, search and channel flipping. */
+  get show247() { return store.get('show247', true) !== false; },
+  setShow247(on) {
+    store.set('show247', on);
+    this.bump();
+  },
+  /** Groups turned off one by one. */
+  get hidden() { return new Set(store.get(`hidden:${this.activeId}`, [])); },
+  setHidden(group, off) {
+    const now = this.hidden;
+    if (off) now.add(group);
+    else now.delete(group);
+    store.set(`hidden:${this.activeId}`, [...now]);
+    this.bump();
+  },
+  shownTest() {
+    const hidden = this.hidden;
+    const no247 = !this.show247;
+    return (g) => !hidden.has(g) && !(no247 && this.is247(g));
   },
 
   get favorites() { return new Set(store.get(`fav:${this.activeId}`, [])); },
@@ -170,6 +203,10 @@ export const iptv = {
     store.set(`fav:${this.activeId}`, [...now]);
     this.bump();
   },
+
+  /** Keys of the channels watched full screen, the latest first. */
+  get recent() { return store.get(`recent:${this.activeId}`, []); },
+  watched(channel) { store.set(`recent:${this.activeId}`, [channel.key, ...this.recent.filter((k) => k !== channel.key)].slice(0, 20)); },
 
   /** Addresses to try for a channel, the one that worked last first. */
   streams(channel) {

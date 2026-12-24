@@ -30,7 +30,7 @@ export const LIVE_BUFFERS = [
   ['Stable', 6000, 'Slower channel changes; rides out unreliable streams'],
 ];
 
-const DEFAULTS = { uiSize: 'Standard', audioLanguage: 0, liveBuffer: 1, majorOnly: false, stats: false, upIsNext: false, subtitleSize: 'Normal' };
+const DEFAULTS = { uiSize: 'Standard', audioLanguage: 0, liveBuffer: 1, livePreview: true, majorOnly: false, stats: false, upIsNext: false, subtitleSize: 'Normal' };
 
 export const settings = {
   get: (name) => store.get(`set:${name}`, DEFAULTS[name]),

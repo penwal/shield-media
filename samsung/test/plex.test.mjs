@@ -149,10 +149,19 @@ export default async ({ part, ok, signedIn }) => {
   await part('settings', { saved: signedIn }, async (t) => {
     await t.home();
     await t.menu('Settings');
-    await t.sees('Interface size');
-    await t.shot('top');
-    await t.key('down*6');
-    await t.shot('lower');
+    await t.sees('Switch profile');
+    await t.shot('account');
+    await t.key('right', 'left');
+    await t.focusIs('Plex account');
+    for (const [page, has] of [['live', 'Parental lock'], ['channels', 'Show 24/7 channels'], ['playback', 'Preferred audio language'], ['display', 'Interface size'], ['about', 'Updates by itself']]) {
+      await t.key('down');
+      await t.sees(has);
+      await t.shot(page);
+    }
+    await t.key('up', 'right', 'ok');
+    await t.focusIs('Compact');
+    await t.key('left');
+    await t.focusIs('Display');
   });
 
   await part('profiles', { saved: signedIn, setup: (s) => { s.profiles = 3; } }, async (t) => {

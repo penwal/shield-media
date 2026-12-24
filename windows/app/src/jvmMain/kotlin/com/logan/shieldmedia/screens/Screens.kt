@@ -9,6 +9,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -25,6 +27,19 @@ import androidx.compose.material3.Text
 import com.logan.shieldmedia.designsystem.PinPad
 import com.logan.shieldmedia.designsystem.ScreenTitle
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.key
+import androidx.compose.runtime.saveable.rememberSaveable
+import com.logan.shieldmedia.designsystem.ShieldIcon
+import com.logan.shieldmedia.designsystem.ShieldIcons
+import org.jetbrains.compose.resources.DrawableResource
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
@@ -55,6 +70,16 @@ fun PlaceholderScreen(title: String, subtitle: String) {
     }
 }
 
+/** The pages of Settings, listed down its left side. */
+private enum class SettingsPage(val label: String, val icon: DrawableResource) {
+    Account("Plex account", ShieldIcons.Together),
+    LiveTv("Live TV", ShieldIcons.Live),
+    Channels("Channels", ShieldIcons.Channels),
+    Playback("Playback", ShieldIcons.Play),
+    Display("Display", ShieldIcons.Tune),
+    About("About", ShieldIcons.Info),
+}
+
 @Composable
 fun SettingsScreen(
     repository: SettingsRepository,
@@ -64,7 +89,7 @@ fun SettingsScreen(
     onPlexProfiles: () -> Unit,
     onOpenIptvSources: () -> Unit,
     onOpenPlayerTest: () -> Unit,
-    iptv: IptvRepository? = null,
+    iptv: IptvRepository,
 ) {
     val settings by repository.playerSettings.collectAsState(initial = PlayerSettings())
     val plexState by plexSession.state.collectAsState()
@@ -72,8 +97,10 @@ fun SettingsScreen(
         value = if (plexState is PlexState.Ready) plexSession.currentProfileName() ?: plexSession.user()?.let { it.title ?: it.username } else null
     }
     val scope = rememberCoroutineScope()
+    // Kept while a page opened from here (Live TV sources) is up.
+    var page by rememberSaveable { mutableStateOf(SettingsPage.Account) }
 
-    var hasPin by remember { mutableStateOf(iptv?.hasParentalPin == true) }
+    var hasPin by remember { mutableStateOf(iptv.hasParentalPin) }
     var askPin by remember { mutableStateOf(false) }
     var pinWasAsked by remember { mutableStateOf(false) }
     val parentalRow = remember { FocusRequester() }
@@ -86,193 +113,224 @@ fun SettingsScreen(
         }
     }
     var pinError by remember { mutableStateOf<String?>(null) }
+    var upIsNext by remember { mutableStateOf(iptv.upIsNextChannel) }
+    var livePreview by remember { mutableStateOf(iptv.livePreview) }
+    // Live TV channel groups: which ones the guide shows.
+    var show247 by remember { mutableStateOf(iptv.show247) }
+    var groupList by remember { mutableStateOf<Pair<Long, List<String>>?>(null) }
+    var hiddenGroups by remember { mutableStateOf(emptySet<String>()) }
+    LaunchedEffect(iptv) {
+        iptv.load()
+        val id = iptv.activePlaylistId.value
+        if (id != 0L) {
+            hiddenGroups = iptv.hiddenGroups(id)
+            groupList = id to iptv.allGroups(id)
+        }
+    }
+
     Box(Modifier.fillMaxSize()) {
-        // While the PIN pad is up, the list underneath can't take focus.
+        // While the PIN pad is up, the page underneath can't take focus.
         Column(Modifier.fillMaxSize().focusProperties { onEnter = { if (askPin) cancelFocusChange() } }.focusGroup()) {
             ScreenTitle("Settings")
-            LazyColumn(
-                Modifier.width(640.dp).fadingEdges(),
-                contentPadding = PaddingValues(start = Spacing.ScreenH, bottom = 48.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                item { SectionLabel("Plex") }
-                when (val s = plexState) {
-                    is PlexState.Ready -> {
-                        item {
-                            ShieldListItem(
-                                selected = false,
-                                onClick = { scope.launch { plexSession.discoverServers() } },
-                                headlineContent = { Text("Server: ${s.server.name}") },
-                                supportingContent = { Text(listOfNotNull(plexUser, "Select to switch servers").joinToString("  ·  ")) },
-                            )
-                        }
-                        item { SpeedTestRow(plexLibrary, s.server) }
-                        item { TmdbKeyRow(plexSession, plexLibrary) }
-                        item {
-                            ShieldListItem(
-                                selected = false,
-                                onClick = onPlexProfiles,
-                                headlineContent = { Text("Switch profile") },
-                                supportingContent = { Text(plexUser?.let { "Watching as $it" } ?: "Plex Home users") },
-                            )
-                        }
-                        item {
-                            ShieldListItem(
-                                selected = false,
-                                onClick = { scope.launch { plexSession.signOut() } },
-                                headlineContent = { Text("Sign out of Plex") },
-                            )
-                        }
-                    }
-                    PlexState.SignedOut -> item {
+            Row(Modifier.fillMaxSize()) {
+                Column(
+                    Modifier.padding(start = Spacing.ScreenH - 16.dp).width(220.dp).fillMaxHeight().verticalScroll(rememberScrollState()).focusGroup(),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    SettingsPage.entries.forEach { p ->
+                        val color = if (p == page) ShieldColors.Accent else ShieldColors.OnSurfaceMuted
                         ShieldListItem(
-                            selected = false,
-                            onClick = onPlexSignIn,
-                            headlineContent = { Text("Sign in with Plex") },
-                            supportingContent = { Text("Link this PC to your Plex account") },
-                        )
-                    }
-                    else -> item {
-                        ShieldListItem(
-                            selected = false,
-                            onClick = { scope.launch { plexSession.discoverServers() } },
-                            headlineContent = { Text("Reconnect to Plex") },
+                            selected = p == page,
+                            onClick = { page = p },
+                            leadingContent = { ShieldIcon(p.icon, contentDescription = null, size = 20.dp, tint = color) },
+                            headlineContent = { Text(p.label, color = if (p == page) ShieldColors.OnSurface else ShieldColors.OnSurfaceMuted) },
                         )
                     }
                 }
+                // Each page starts at its top.
+                key(page) {
+                    LazyColumn(
+                        Modifier.weight(1f).fillMaxHeight().fadingEdges(),
+                        contentPadding = PaddingValues(start = 28.dp, end = Spacing.ScreenH, bottom = 48.dp),
+                    ) {
+                        when (page) {
+                            SettingsPage.Account -> {
+                                val s = plexState
+                                if (s is PlexState.Ready) {
+                                    card(
+                                        "Profile",
+                                        {
+                                            ActionRow("Switch profile", plexUser?.let { "Watching as $it" } ?: "Plex Home users", onClick = onPlexProfiles)
+                                        },
+                                        { ActionRow("Sign out of Plex") { scope.launch { plexSession.signOut() } } },
+                                    )
+                                    card(
+                                        "Server",
+                                        {
+                                            ActionRow("Plex server", "Select to look for your servers again", value = s.server.name) {
+                                                scope.launch { plexSession.discoverServers() }
+                                            }
+                                        },
+                                        { SpeedTestRow(plexLibrary, s.server) },
+                                    )
+                                    card("Release dates", { TmdbKeyRow(plexSession, plexLibrary) })
+                                } else {
+                                    card(
+                                        "Profile",
+                                        {
+                                            if (s == PlexState.SignedOut) {
+                                                ActionRow("Sign in with Plex", "Link this PC to your Plex account", onClick = onPlexSignIn)
+                                            } else {
+                                                ActionRow("Reconnect to Plex") { scope.launch { plexSession.discoverServers() } }
+                                            }
+                                        },
+                                    )
+                                }
+                            }
 
-                item { SectionLabel("Live TV") }
-                item {
-                    ShieldListItem(
-                        selected = false,
-                        onClick = onOpenIptvSources,
-                        headlineContent = { Text("Live TV sources") },
-                        supportingContent = { Text("Xtream Codes accounts and M3U playlists") },
-                    )
-                }
-                item {
-                    // Cycles Fast -> Balanced -> Stable.
-                    ShieldListItem(
-                        selected = false,
-                        onClick = {
-                            val next = LiveBuffer.entries[(settings.liveBuffer.ordinal + 1) % LiveBuffer.entries.size]
-                            scope.launch { repository.setLiveBuffer(next) }
-                        },
-                        headlineContent = { Text("Live TV buffer: ${settings.liveBuffer.label}") },
-                        supportingContent = { Text(settings.liveBuffer.detail) },
-                    )
-                }
-
-                if (iptv != null) {
-                    item {
-                        var upIsNext by remember { mutableStateOf(iptv.upIsNextChannel) }
-                        SettingRow("Up arrow goes to the next channel", upIsNext) {
-                            iptv.upIsNextChannel = it
-                            upIsNext = it
-                        }
-                    }
-                    item {
-                        ShieldListItem(
-                            selected = false,
-                            // Turning the lock off needs the PIN, or it wouldn't be much of a lock.
-                            onClick = { if (hasPin) askPin = true },
-                            modifier = Modifier.focusRequester(parentalRow),
-                            headlineContent = { Text(if (hasPin) "Remove parental PIN" else "Parental lock") },
-                            supportingContent = {
-                                Text(
-                                    if (hasPin) "Turns the lock off and unlocks every group." else
-                                        "In the guide, open Channel groups and right-click a group to lock it.",
+                            SettingsPage.LiveTv -> {
+                                card(
+                                    "Your service",
+                                    { ActionRow("Live TV sources", "Xtream Codes accounts and M3U playlists", onClick = onOpenIptvSources) },
                                 )
-                            },
-                        )
-                    }
-                }
+                                card(
+                                    "Watching",
+                                    {
+                                        SwitchRow("Play the channel you stop on", livePreview, "On the Live page, silently, a moment after its picture") {
+                                            iptv.livePreview = it
+                                            livePreview = it
+                                        }
+                                    },
+                                    {
+                                        SwitchRow("Up arrow goes to the next channel", upIsNext, "Off: the up arrow goes to the previous channel") {
+                                            iptv.upIsNextChannel = it
+                                            upIsNext = it
+                                        }
+                                    },
+                                    {
+                                        SwitchRow("Hide commercials (beta)", settings.hideCommercials, "Learns commercials as they repeat") {
+                                            scope.launch { repository.setHideCommercials(it) }
+                                        }
+                                    },
+                                    {
+                                        // Cycles Fast -> Balanced -> Stable.
+                                        ActionRow("Buffer", settings.liveBuffer.detail, value = settings.liveBuffer.label) {
+                                            val next = LiveBuffer.entries[(settings.liveBuffer.ordinal + 1) % LiveBuffer.entries.size]
+                                            scope.launch { repository.setLiveBuffer(next) }
+                                        }
+                                    },
+                                )
+                                card(
+                                    "Parental lock",
+                                    {
+                                        // Turning the lock off needs the PIN, or it wouldn't be much of a lock.
+                                        ActionRow(
+                                            if (hasPin) "Remove parental PIN" else "No PIN set",
+                                            if (hasPin) "Turns the lock off and unlocks every group" else
+                                                "In the guide, open Channel groups and right-click a group to lock it",
+                                            Modifier.focusRequester(parentalRow),
+                                        ) { if (hasPin) askPin = true }
+                                    },
+                                )
+                            }
 
-                item { SectionLabel("Display") }
-                item {
-                    // Cycles Standard -> Compact -> Large.
-                    ShieldListItem(
-                        selected = false,
-                        onClick = {
-                            val order = listOf(UiSize.Standard, UiSize.Compact, UiSize.Large)
-                            val next = order[(order.indexOf(settings.uiSize) + 1) % order.size]
-                            scope.launch { repository.setUiSize(next) }
-                        },
-                        headlineContent = { Text("Interface size: ${settings.uiSize.label}") },
-                        supportingContent = { Text("Makes text, posters and menus smaller or larger") },
-                    )
-                }
+                            SettingsPage.Channels -> {
+                                card(
+                                    "24/7 channels",
+                                    {
+                                        SwitchRow("Show 24/7 channels", show247, "They play one show or movie series nonstop") {
+                                            iptv.show247 = it
+                                            show247 = it
+                                        }
+                                    },
+                                )
+                                val (playlistId, all) = groupList ?: (0L to emptyList())
+                                val listed = if (show247) all else all.filterNot(iptv::is247)
+                                if (listed.isEmpty()) {
+                                    card("Channel groups", { InfoRow("No groups to show", "Add a live TV source to choose its channel groups here") })
+                                } else {
+                                    val shown = listed.count { it !in hiddenGroups }
+                                    cardRows("Channel groups  ·  $shown of ${all.size} on", listed) { group ->
+                                        SwitchRow(group, group !in hiddenGroups) { on ->
+                                            iptv.setGroupHidden(playlistId, group, !on)
+                                            hiddenGroups = iptv.hiddenGroups(playlistId)
+                                        }
+                                    }
+                                }
+                            }
 
-                item {
-                    SettingRow("Home shows major titles only (big releases; Movies still lists everything)", settings.homeMajorTitles) {
-                        scope.launch { repository.setHomeMajorTitles(it) }
-                    }
-                }
+                            SettingsPage.Playback -> {
+                                card(
+                                    "Picture",
+                                    { InfoRow("Plex quality", "Always plays the original file. Converting is only a last resort.", value = "Original") },
+                                    {
+                                        SwitchRow("NVIDIA RTX upscaling", settings.rtxUpscaling, "Sharpens videos smaller than your screen") {
+                                            scope.launch { repository.setRtxUpscaling(it) }
+                                        }
+                                    },
+                                    {
+                                        SwitchRow("Playback stats", settings.showStatsOverlay, "Shows technical details over the video") {
+                                            scope.launch { repository.setShowStatsOverlay(it) }
+                                        }
+                                    },
+                                )
+                                card(
+                                    "Sound",
+                                    {
+                                        // Cycles through the languages.
+                                        ActionRow(
+                                            "Preferred audio language",
+                                            "Movies and shows start in this language when they have it",
+                                            value = settings.audioLanguage.label,
+                                        ) {
+                                            val all = AudioLanguage.entries
+                                            scope.launch { repository.setAudioLanguage(all[(all.indexOf(settings.audioLanguage) + 1) % all.size]) }
+                                        }
+                                    },
+                                    {
+                                        SwitchRow("Audio passthrough", settings.audioPassthrough, "Sends Dolby and DTS sound to an AV receiver") {
+                                            scope.launch { repository.setAudioPassthrough(it) }
+                                        }
+                                    },
+                                )
+                            }
 
-                item { SectionLabel("Playback") }
-                item {
-                    ShieldListItem(
-                        selected = false,
-                        onClick = {},
-                        headlineContent = { Text("Plex quality: Original") },
-                        supportingContent = { Text("Always direct play the original file. Transcoding is only a last resort.") },
-                    )
-                }
-                item {
-                    SettingRow("Audio passthrough (sends Dolby/DTS to an AV receiver)", settings.audioPassthrough) {
-                        scope.launch { repository.setAudioPassthrough(it) }
-                    }
-                }
-                item {
-                    // Cycles through the languages.
-                    ShieldListItem(
-                        selected = false,
-                        onClick = {
-                            val all = AudioLanguage.entries
-                            scope.launch { repository.setAudioLanguage(all[(all.indexOf(settings.audioLanguage) + 1) % all.size]) }
-                        },
-                        headlineContent = { Text("Preferred audio language: ${settings.audioLanguage.label}") },
-                        supportingContent = { Text("Movies and shows start in this language when they have it (Plex conversions too)") },
-                    )
-                }
-                item {
-                    SettingRow("NVIDIA RTX upscaling (sharpens videos smaller than your screen)", settings.rtxUpscaling) {
-                        scope.launch { repository.setRtxUpscaling(it) }
-                    }
-                }
-                item {
-                    SettingRow("Hide commercials on live TV (beta: learns them as they repeat)", settings.hideCommercials) {
-                        scope.launch { repository.setHideCommercials(it) }
-                    }
-                }
-                item {
-                    SettingRow("Show playback stats overlay", settings.showStatsOverlay) {
-                        scope.launch { repository.setShowStatsOverlay(it) }
-                    }
-                }
+                            SettingsPage.Display -> {
+                                card(
+                                    "Interface",
+                                    {
+                                        // Cycles Standard -> Compact -> Large.
+                                        ActionRow("Interface size", "Makes text, posters and menus smaller or larger", value = settings.uiSize.label) {
+                                            val order = listOf(UiSize.Standard, UiSize.Compact, UiSize.Large)
+                                            val next = order[(order.indexOf(settings.uiSize) + 1) % order.size]
+                                            scope.launch { repository.setUiSize(next) }
+                                        }
+                                    },
+                                )
+                                card(
+                                    "Home",
+                                    {
+                                        SwitchRow("Major titles only", settings.homeMajorTitles, "Home shows big releases. Movies still lists everything.") {
+                                            scope.launch { repository.setHomeMajorTitles(it) }
+                                        }
+                                    },
+                                )
+                            }
 
-                item { SectionLabel("About") }
-                item {
-                    ShieldListItem(
-                        selected = false,
-                        onClick = {},
-                        headlineContent = { Text("Plex Reforged for Windows ${com.logan.shieldmedia.platform.APP_VERSION}") },
-                        supportingContent = { Text("Shortcuts while watching: Space play/pause, ← → skip, ↑ ↓ volume, F full screen, M mute, S skip intro, Esc back") },
-                    )
-                }
-
-                item { SectionLabel("Developer") }
-                item {
-                    ShieldListItem(
-                        selected = false,
-                        onClick = onOpenPlayerTest,
-                        headlineContent = { Text("Player test streams") },
-                        supportingContent = { Text("Try codecs, subtitles and streaming formats") },
-                    )
+                            SettingsPage.About -> {
+                                card("App", { InfoRow("Plex Reforged for Windows", value = com.logan.shieldmedia.platform.APP_VERSION) })
+                                cardRows("Shortcuts while watching", SHORTCUTS) { (what, keys) -> InfoRow(what, value = keys) }
+                                card(
+                                    "Developer",
+                                    { ActionRow("Player test streams", "Try codecs, subtitles and streaming formats", onClick = onOpenPlayerTest) },
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
-        if (askPin && iptv != null) {
+        if (askPin) {
             Box(Modifier.fillMaxSize().background(ShieldColors.Background), contentAlignment = Alignment.Center) {
                 PinPad(
                     title = "Enter the parental PIN to remove it",
@@ -297,22 +355,66 @@ fun SettingsScreen(
         }
     }
 }
+
+private val SHORTCUTS = listOf(
+    "Play or pause" to "Space",
+    "Skip back or ahead" to "←  →",
+    "Volume" to "↑  ↓",
+    "Full screen" to "F",
+    "Mute" to "M",
+    "Skip intro" to "S",
+    "Back" to "Esc",
+)
+
+/** A titled card of settings. */
+private fun LazyListScope.card(title: String, vararg rows: @Composable () -> Unit) = cardRows(title, rows.asList()) { it() }
+
+/** The same, one row per entry of [entries]. Each row draws its part of the card, so long lists stay quick. */
+private fun <T> LazyListScope.cardRows(title: String, entries: List<T>, row: @Composable (T) -> Unit) {
+    item { SectionLabel(title) }
+    itemsIndexed(entries) { i, entry ->
+        val top = if (i == 0) 14.dp else 0.dp
+        val bottom = if (i == entries.lastIndex) 14.dp else 0.dp
+        Box(
+            Modifier
+                .widthIn(max = 760.dp)
+                .fillMaxWidth()
+                .background(ShieldColors.Surface, RoundedCornerShape(top, top, bottom, bottom))
+                .padding(start = 6.dp, end = 6.dp, top = if (i == 0) 6.dp else 1.dp, bottom = if (i == entries.lastIndex) 6.dp else 1.dp),
+        ) { row(entry) }
+    }
+}
+
 @Composable
 private fun SectionLabel(text: String) {
     Text(
-        text.uppercase(),
-        style = MaterialTheme.typography.labelSmall,
-        color = ShieldColors.OnSurfaceFaint,
-        modifier = Modifier.padding(start = 16.dp, top = 20.dp, bottom = 4.dp),
+        text,
+        style = MaterialTheme.typography.titleSmall,
+        color = ShieldColors.OnSurfaceMuted,
+        modifier = Modifier.padding(start = 6.dp, top = 18.dp, bottom = 8.dp),
+    )
+}
+
+/** A setting that does something, or steps to its next [value], when chosen. */
+@Composable
+private fun ActionRow(label: String, detail: String? = null, modifier: Modifier = Modifier, value: String? = null, onClick: () -> Unit) {
+    ShieldListItem(
+        selected = false,
+        onClick = onClick,
+        modifier = modifier,
+        headlineContent = { Text(label) },
+        supportingContent = detail?.let { { Text(it) } },
+        trailingContent = value?.let { { Text(it, color = ShieldColors.Accent) } },
     )
 }
 
 @Composable
-private fun SettingRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+private fun SwitchRow(label: String, checked: Boolean, detail: String? = null, onChange: (Boolean) -> Unit) {
     ShieldListItem(
         selected = false,
         onClick = { onChange(!checked) },
         headlineContent = { Text(label) },
+        supportingContent = detail?.let { { Text(it) } },
         trailingContent = {
             Switch(
                 checked = checked,
@@ -329,10 +431,22 @@ private fun SettingRow(label: String, checked: Boolean, onChange: (Boolean) -> U
     )
 }
 
-/**
- * Measures how fast movies come from the Plex server to this PC, and what that means for which
- * files will play smoothly. Movie pages warn about files bigger than the result.
- */
+/** Something to read, with nothing to choose. */
+@Composable
+private fun InfoRow(label: String, detail: String? = null, value: String? = null) {
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 44.dp).padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(label, style = MaterialTheme.typography.titleMedium, color = ShieldColors.OnSurface)
+            if (detail != null) Text(detail, style = MaterialTheme.typography.bodySmall, color = ShieldColors.OnSurfaceMuted)
+        }
+        if (value != null) Text(value, style = MaterialTheme.typography.labelLarge, color = ShieldColors.OnSurfaceMuted)
+    }
+}
+
 @Composable
 private fun TmdbKeyRow(session: PlexSession, library: PlexLibrary) {
     var key by remember { mutableStateOf<String?>(null) }
@@ -366,6 +480,10 @@ private fun TmdbKeyRow(session: PlexSession, library: PlexLibrary) {
     }
 }
 
+/**
+ * Measures how fast movies come from the Plex server to this PC, and what that means for which
+ * files will play smoothly. Movie pages warn about files bigger than the result.
+ */
 @Composable
 private fun SpeedTestRow(library: PlexLibrary, server: ActiveServer) {
     val scope = rememberCoroutineScope()

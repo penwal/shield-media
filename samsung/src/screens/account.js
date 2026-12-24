@@ -2,7 +2,7 @@
 import { session } from '../plex/session.js';
 import { Plex, checkTmdbKey } from '../plex/library.js';
 import { AUDIO_LANGUAGES, LIVE_BUFFERS, settings } from '../store.js';
-import { clear, h, sleep } from '../ui/dom.js';
+import { clear, h, icon, sleep } from '../ui/dom.js';
 import { focus, vscroll } from '../ui/focus.js';
 import { Page, nav } from '../ui/nav.js';
 import { SIZES, dp, field, listItem, pinPad, screenTitle, setSize, skeleton } from '../ui/parts.js';
@@ -117,13 +117,44 @@ const verdict = (mbps) => (mbps >= 100 ? 'Plays everything, including 4K remuxes
     : mbps >= 25 ? 'Fine for 1080p and most 4K; 4K remuxes (60-80 Mbps) may buffer'
       : mbps >= 10 ? 'Fine for 1080p; 4K files may buffer' : 'HD files may buffer at this speed');
 
+/** The pages of Settings, listed down its left side. */
+const PAGES = [['account', 'Plex account', 'users'], ['live', 'Live TV', 'radio'], ['channels', 'Channels', 'list_video'], ['playback', 'Playback', 'play'], ['display', 'Display', 'sliders_horizontal'], ['about', 'About', 'info']];
+
 export class SettingsPage extends Page {
   start() {
-    this.track = vscroll(h('div.list.vtrack'), dp(180), { onlyWhenHidden: true });
-    this.el.append(screenTitle('Settings'), h('div.vscroll.fade', { style: 'top:6rem' }, this.track));
+    this.page = 'account';
+    // Moving down the list shows each page; Right goes into it, and Left comes back to its name.
+    this.list = h('div.s-list', null, PAGES.map(([id, label, ic]) => Object.assign(listItem(label, { lead: icon(ic), focus: () => this.open(id) }), { _id: id })));
+    this.list._nav = (dir, cur) => {
+      if (dir === 'left') return false;
+      if (dir === 'right') return this.body.querySelector('.f') || true;
+      return (dir === 'down' ? cur.nextElementSibling : cur.previousElementSibling) || true;
+    };
+    this.body = vscroll(h('div.vtrack'), dp(180), { onlyWhenHidden: true });
+    this.body._nav = (dir, cur) => {
+      if (dir === 'left') return this.tab();
+      const all = [...this.body.querySelectorAll('.f')];
+      return (dir !== 'right' && all[all.indexOf(cur) + (dir === 'down' ? 1 : -1)]) || true;
+    };
+    this.el.append(screenTitle('Settings'), this.list, h('div.vscroll.fade.s-body', null, this.body));
     this.on(session.state, () => this.draw());
-    this.draw();
+    // Channel groups appear once the live TV source has loaded, and redraw as they're switched.
+    this.on(iptv.changed, () => this.draw());
+    this.open(this.page);
+    this.claim(this.tab());
     this.findName();
+  }
+
+  /** The open page's name in the list. */
+  tab() { return [...this.list.children].find((e) => e._id === this.page); }
+
+  open(id) {
+    if (id === this.page && this.body.firstChild) return;
+    this.page = id;
+    [...this.list.children].forEach((e) => e.classList.toggle('sel', e._id === id));
+    this.body._sy = 0;
+    this.body.style.transform = '';
+    this.draw();
   }
 
   async findName() {
@@ -135,58 +166,117 @@ export class SettingsPage extends Page {
   resume() { this.findName(); }
 
   draw() {
-    const had = focus.current && this.track.contains(focus.current) ? focus.current._name : this.focused && this.focused._name;
-    const s = session.state.value;
-    const label = (t) => h('div.seclabel.label-s', null, t);
-    const item = (name, title, sub, ok, extra) => Object.assign(listItem(title, { sub, ok, ...extra }), { _name: name });
-    /** A row that goes to the next of [values] each time it's pressed. */
-    const cycle = (name, key, values, title, sub) => item(name, title, sub, () => {
-      settings.set(key, values[(values.indexOf(settings.get(key)) + 1) % values.length]);
-      if (key === 'uiSize') setSize(settings.get(key));
-      this.draw();
-    });
-    const toggle = (name, title, get, set) => item(name, title, null, () => {
-      set(!get());
-      this.draw();
-    }, { trail: h('div.switch', { class: get() ? 'on' : '' }) });
-
-    const plex = s.is === 'ready' ? [
-      item('server', `Server: ${s.server.name}`, [this.name, 'Select to switch servers'].filter(Boolean).join('  ·  '), () => session.discover()),
-      this.speedRow(s.server, item),
-      this.tmdbRow(),
-      item('profile', 'Switch profile', this.name ? `Watching as ${this.name}` : 'Plex Home users', () => nav.push(new ProfilesPage())),
-      item('signout', 'Sign out of Plex', null, () => session.signOut()),
-    ] : s.is === 'signedOut' ? [item('signin', 'Sign in with Plex', 'Link this TV to your Plex account', () => nav.push(new SignInPage()))]
-      : [item('reconnect', 'Reconnect to Plex', null, () => session.discover())];
-    const [bufferName, , bufferText] = LIVE_BUFFERS[settings.get('liveBuffer')];
-
-    clear(this.track, label('Plex'), plex, label('Live TV'),
-      item('sources', 'Live TV sources', 'Xtream Codes accounts and M3U playlists', () => nav.push(new SourcesPage())),
-      cycle('buffer', 'liveBuffer', [0, 1, 2], `Live TV buffer: ${bufferName}`, bufferText),
-      toggle('up', 'Up button goes to the next channel', () => settings.get('upIsNext'), (v) => settings.set('upIsNext', v)),
-      item('lock', iptv.hasPin ? 'Remove parental PIN' : 'Parental lock', iptv.hasPin ? 'Turns the lock off and unlocks every group.' : 'In the guide, open Channel groups and hold OK on a group to lock it.', () => iptv.hasPin && this.askPin()),
-      label('Display'),
-      cycle('size', 'uiSize', Object.keys(SIZES), `Interface size: ${settings.get('uiSize')}`, 'Makes text, posters and menus smaller or larger'),
-      toggle('major', 'Home shows major titles only (big releases; Movies still lists everything)', () => settings.get('majorOnly'), (v) => settings.set('majorOnly', v)),
-      label('Playback'),
-      item('quality', 'Plex quality: Original', 'Plays the original file whenever this TV can. Plex converts the rest (DTS and TrueHD sound, Dolby Vision without HDR10).', () => {}),
-      cycle('language', 'audioLanguage', AUDIO_LANGUAGES.map((l, i) => i), `Preferred audio language: ${AUDIO_LANGUAGES[settings.get('audioLanguage')][0]}`, 'Movies and shows start in this language when they have it'),
-      toggle('stats', 'Show playback stats overlay', () => settings.get('stats'), (v) => settings.set('stats', v)),
-      label('About'),
-      item('about', `Plex Reforged ${APP_VERSION} for Samsung TVs`, 'Updates by itself when a new version comes out.', () => {}));
-    const all = [...this.track.querySelectorAll('.f')];
-    const same = all.find((e) => e._name === had) || all[0];
+    // Where the remote is, was before the menu, or will be when this screen is back on top.
+    const at = !this.active ? this.focused : nav.menuOpen ? nav.beforeMenu : focus.current;
+    const inside = at && this.body.contains(at);
+    clear(this.body, this[this.page]());
+    if (!inside) return;
+    const all = [...this.body.querySelectorAll('.f')];
+    const same = all.find((e) => e._name === at._name) || all[0] || this.tab();
     if (!this.active) this.focused = same;
     else if (nav.menuOpen) nav.beforeMenu = same;
     else if (!focus.scopes.length) focus.set(same, { instant: true });
   }
 
-  speedRow(server, item) {
+  // ---- the pieces pages are made of ----
+
+  /** A titled card of settings. */
+  card(title, ...rows) { return [h('h3.title-s', null, title), h('div.scard', null, rows)]; }
+
+  /** A setting that does something, or steps to its next [value], when chosen. */
+  action(name, title, sub, ok, value) { return Object.assign(listItem(title, { sub, ok, trail: value }), { _name: name }); }
+
+  /** One that goes to the next of [values] each time it's pressed; [show]: what it's called. */
+  cycle(name, key, values, title, sub, show) {
+    return this.action(name, title, sub, () => {
+      settings.set(key, values[(values.indexOf(settings.get(key)) + 1) % values.length]);
+      if (key === 'uiSize') setSize(settings.get(key));
+      this.draw();
+    }, show);
+  }
+
+  toggle(name, title, sub, on, set) {
+    return this.action(name, title, sub, () => {
+      set(!on);
+      this.draw();
+    }, h('div.switch', { class: on ? 'on' : '' }));
+  }
+  /** A switch for one of the app's settings. */
+  setting(key, title, sub) { return this.toggle(key, title, sub, settings.get(key), (v) => settings.set(key, v)); }
+
+  /** Something to read, with nothing to choose. */
+  info(title, sub, value) {
+    return h('div.li', null, h('div.grow', null, h('div.label-l', null, title), sub && h('div.sup.body-s', null, sub)), value && h('div.trail.label-m.muted', null, value));
+  }
+
+  // ---- the pages ----
+
+  account() {
+    const s = session.state.value;
+    if (s.is !== 'ready') {
+      return this.card('Profile', s.is === 'signedOut' ? this.action('signin', 'Sign in with Plex', 'Link this TV to your Plex account', () => nav.push(new SignInPage()))
+        : this.action('reconnect', 'Reconnect to Plex', null, () => session.discover()));
+    }
+    return [
+      this.card('Profile',
+        this.action('profile', 'Switch profile', this.name ? `Watching as ${this.name}` : 'Plex Home users', () => nav.push(new ProfilesPage())),
+        this.action('signout', 'Sign out of Plex', null, () => session.signOut())),
+      this.card('Server',
+        this.action('server', 'Plex server', 'Select to look for your servers again', () => session.discover(), s.server.name),
+        this.speedRow(s.server)),
+      this.card('Release dates', this.tmdbRow()),
+    ];
+  }
+
+  live() {
+    const [buffer, , about] = LIVE_BUFFERS[settings.get('liveBuffer')];
+    return [
+      this.card('Your service', this.action('sources', 'Live TV sources', 'Xtream Codes accounts and M3U playlists', () => nav.push(new SourcesPage()))),
+      this.card('Watching',
+        this.setting('livePreview', 'Play the channel you stop on', 'On the Live page, a moment after its picture'),
+        this.setting('upIsNext', 'Up button goes to the next channel', 'Off: the Up button goes to the previous channel'),
+        this.cycle('buffer', 'liveBuffer', [0, 1, 2], 'Buffer', about, buffer)),
+      this.card('Parental lock', this.action('lock', iptv.hasPin ? 'Remove parental PIN' : 'No PIN set',
+        iptv.hasPin ? 'Turns the lock off and unlocks every group' : 'In the guide, open Channel groups and hold OK on a group to lock it', () => iptv.hasPin && this.askPin())),
+    ];
+  }
+
+  channels() {
+    const all = iptv.allGroups();
+    const { hidden } = iptv;
+    const listed = all.filter((g) => iptv.show247 || !iptv.is247(g));
+    return [
+      this.card('24/7 channels', this.toggle('247', 'Show 24/7 channels', 'They play one show or movie series nonstop', iptv.show247, (v) => iptv.setShow247(v))),
+      listed.length ? this.card(`Channel groups  ·  ${listed.filter((g) => !hidden.has(g)).length} of ${all.length} on`,
+        listed.map((g) => this.toggle(`group/${g}`, g, null, !hidden.has(g), (v) => iptv.setHidden(g, !v))))
+        : this.card('Channel groups', this.info('No groups to show', 'Add a live TV source to choose its channel groups here')),
+    ];
+  }
+
+  playback() {
+    return [
+      this.card('Picture',
+        this.info('Plex quality', 'Plays the original file whenever this TV can. Plex converts the rest (DTS and TrueHD sound, Dolby Vision without HDR10).', 'Original'),
+        this.setting('stats', 'Playback stats', 'Shows technical details over the video')),
+      this.card('Sound', this.cycle('language', 'audioLanguage', AUDIO_LANGUAGES.map((l, i) => i), 'Preferred audio language', 'Movies and shows start in this language when they have it', AUDIO_LANGUAGES[settings.get('audioLanguage')][0])),
+    ];
+  }
+
+  display() {
+    return [
+      this.card('Interface', this.cycle('size', 'uiSize', Object.keys(SIZES), 'Interface size', 'Makes text, posters and menus smaller or larger', settings.get('uiSize'))),
+      this.card('Home', this.setting('majorOnly', 'Major titles only', 'Home shows big releases. Movies still lists everything.')),
+    ];
+  }
+
+  about() { return this.card('App', this.info('Plex Reforged for Samsung TVs', 'Updates by itself when a new version comes out', APP_VERSION)); }
+
+  speedRow(server) {
     const last = session.speed.value;
     const title = this.testing ? `Testing connection to ${server.name}…` : last ? `Connection to ${server.name}: ${last.toFixed(0)} Mbps` : `Test connection speed to ${server.name}`;
     const sub = this.testing ? 'Downloading part of a movie for a few seconds' : this.problem ? `Couldn't test: ${this.problem}`
       : last ? `${verdict(last)}. Select to test again.` : 'Shows which movies will play smoothly from your server';
-    return item('speed', title, sub, async () => {
+    return this.action('speed', title, sub, async () => {
       if (this.testing) return;
       this.testing = true;
       this.problem = null;
@@ -235,7 +325,7 @@ export class SettingsPage extends Page {
     focus.pop(this.pinBox);
     this.pinBox.remove();
     this.pinBox = null;
-    focus.set([...this.track.querySelectorAll('.f')].find((e) => e._name === 'lock'));
+    focus.set([...this.body.querySelectorAll('.f')].find((e) => e._name === 'lock') || this.tab());
   }
 
   back() {
