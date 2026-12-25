@@ -146,7 +146,7 @@ export class LiveHomePage extends TvPage {
 
   build() {
     this.shelves = {
-      liked: new Shelf('Favorite channels'), recent: new Shelf('Continue watching live'), now: new Shelf('On now'), sports: new Shelf('Live sports'),
+      liked: new Shelf('Favorite channels'), now: new Shelf('On now'), sports: new Shelf('Live sports'),
       movies: new Shelf('Movies on now'), news: new Shelf('News'), soon: new Shelf('Starting soon'), loops: new Shelf('24/7 channels'),
     };
     this.picture = h('div.lh-stage');
@@ -198,7 +198,6 @@ export class LiveHomePage extends TvPage {
     const newsy = ({ c }) => NEWS.includes(network(c.name));
     const news = pictured(on.filter((x) => newsy(x) || (art.isNews(x.p.title, x.c) && !art.isSport(x.p.title, x.c))));
     s.news.set(cards(this.distinct([...news.filter(newsy), ...news.filter((x) => !newsy(x))]).slice(0, 24)));
-    s.recent.set(cards(this.recent.slice(0, 15).map(with_)));
     s.loops.set(cards(this.loops.map((c) => ({ c, p: null }))));
     // The programme at the top has loaded, or a new one has begun.
     if (!this.now.p || (this.now.live && !airing(this.now.p, t))) this.now.p = guide.at(this.now.c, t);

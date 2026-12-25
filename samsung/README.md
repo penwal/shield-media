@@ -36,7 +36,7 @@ Movies play as the original file when the TV can play them: 4K, HDR10, HEVC, AV1
 ## Not in the Samsung version yet
 
 - Watch together
-- Pausing and rewinding live TV, and commercial detection
+- Pausing and rewinding live TV
 - Movies and series from your IPTV provider
 - Lossless sound passthrough, audio delay and frame rate settings
 - The Blu-Ray room's music and pre-show

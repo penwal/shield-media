@@ -21,7 +21,7 @@ import com.logan.shieldmedia.iptv.ChannelFilter
 /**
  * Live TV that's playing: one player for as long as it's on, full screen or shrunk into the guide's
  * preview window. Back from full screen shrinks it into the guide rather than closing it, so the
- * channel carries on without reconnecting (pause, rewind and commercial detection with it), and
+ * channel carries on without reconnecting (pause and rewind with it), and
  * going full screen again is instant. It lives over the whole app (AppNavigation), not as a screen.
  *
  * In the guide, OK on another channel changes channel in the window; OK on the channel that's

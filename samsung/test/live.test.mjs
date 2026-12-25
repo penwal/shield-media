@@ -89,14 +89,14 @@ export default async ({ part, ok, signedIn, withTv }) => {
     await t.wait(500);
     v = await t.video();
     ok('back to the top of the page, still playing', v.src === src && v.rect.width < 1300, JSON.stringify(v));
-    await t.sees('Continue watching live');
+    ok('no row for channels watched before', !(await t.text()).includes('Continue watching live'));
     const onRow = (title) => t.page.evaluate((x) => { const r = document.querySelector('.focus').closest('.crow'); return !!r && r.innerText.startsWith(x); }, title);
     const toRow = async (title) => {
       for (let i = 0; i < 9 && !(await onRow(title)); i += 1) await t.key('down');
       ok(`reached ${title}`, await onRow(title), await t.focused());
     };
     ok('still on the card it was on', await onRow('On now'));
-    await t.key('up*2');
+    await t.key('up');
     await t.focusIs('Watch live');
     await t.key('right', 'ok');
     await t.sees('Favorite channels');

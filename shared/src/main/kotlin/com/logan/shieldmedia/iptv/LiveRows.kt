@@ -20,6 +20,7 @@ data class LiveRows(
     val sports: List<LiveCard>,
     val movies: List<LiveCard>,
     val news: List<LiveCard>,
+    /** Watched lately, latest first: not a row, but the page opens on the first. */
     val recent: List<LiveCard>,
     val loops: List<LiveCard>,
     val channelCount: Int,

@@ -102,7 +102,6 @@ fun LiveRoute(
             showStats = s.showStatsOverlay,
             userAgent = repo.userAgent(playlistId) ?: DEFAULT_USER_AGENT,
             liveBufferMs = s.liveBuffer.millis,
-            hideCommercials = s.hideCommercials,
             audioLanguages = s.audioLanguage.codes,
         )
     }

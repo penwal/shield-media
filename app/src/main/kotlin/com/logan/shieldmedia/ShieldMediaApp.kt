@@ -51,6 +51,8 @@ class ShieldMediaApp : Application(), SingletonImageLoader.Factory {
         super.onCreate()
         container = AppContainer(this)
         appScope.launch { container.plexSession.start() }
+        // What commercial hiding (removed after 1.5.18) left behind.
+        appScope.launch(Dispatchers.IO) { listOf("commercials.bin", "commercials-recent.bin").forEach { filesDir.resolve(it).delete() } }
         // IPTV channels and guide refresh from MainActivity.onStart.
     }
 

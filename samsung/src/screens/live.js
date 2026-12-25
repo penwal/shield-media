@@ -43,7 +43,7 @@ export class LivePage extends Page {
     this.banner();
   }
 
-  /** Watched for a while: it goes in Continue watching live. */
+  /** Watched for a while: Live TV opens on it next time. */
   seen() {
     clearTimeout(this.seenTimer);
     const c = live.channel.value;

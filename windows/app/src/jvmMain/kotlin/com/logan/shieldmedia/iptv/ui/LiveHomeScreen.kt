@@ -122,7 +122,7 @@ class LiveHomeViewModel(private val repo: IptvRepository) : ViewModel() {
         viewModelScope.launch { repo.art.find(fresh.loops.map { it.channel }) }
     }
 
-    /** Back from watching: "Continue watching live" has changed. */
+    /** Back from watching: what's on may have changed. */
     fun reload() {
         viewModelScope.launch { repo.activePlaylistId.value.takeIf { it != 0L }?.let { refresh(it) } }
     }
@@ -251,7 +251,6 @@ internal fun LiveHome(
                         }
                     }
                     cards("Favorite channels", rows.favorites, ChannelFilter.Favorites)
-                    cards("Continue watching live", rows.recent)
                     cards("On now", rows.now, all = true)
                     cards("Live sports", rows.sports)
                     cards("Movies on now", rows.movies)

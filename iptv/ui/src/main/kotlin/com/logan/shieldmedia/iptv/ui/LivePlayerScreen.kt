@@ -96,7 +96,6 @@ import com.logan.shieldmedia.player.AudioDelay
 import com.logan.shieldmedia.player.OptionsPanel
 import com.logan.shieldmedia.player.PanelRow
 import com.logan.shieldmedia.player.PlaybackConfig
-import com.logan.shieldmedia.player.AudioTap
 import com.logan.shieldmedia.player.LiveTimeshift
 import com.logan.shieldmedia.player.PlayerFactory
 import com.logan.shieldmedia.player.audioOptions
@@ -104,7 +103,6 @@ import com.logan.shieldmedia.player.selectTrack
 import com.logan.shieldmedia.player.subtitleOptions
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import java.util.Date
 
@@ -112,8 +110,6 @@ private const val BANNER_MS = 4_000L
 private const val REVEAL_MS = 500
 private const val NUMBER_ENTRY_MS = 1_400L
 private const val MAX_RETRIES = 6
-/** After "watch anyway", how long OK again means "not a commercial". */
-private const val NOT_COMMERCIAL_WINDOW_MS = 6_000L
 
 private enum class LiveOverlay { None, Channels, Options }
 
@@ -145,9 +141,7 @@ fun LivePlayerScreen(
     val context = LocalContext.current
     val audioDelay = remember { AudioDelay() }
     var audioDelayMs by remember { mutableIntStateOf(0) }
-    // A copy of the audio, for commercial detection (CommercialBreaks.kt).
-    val audioTap = remember { AudioTap() }
-    val player = remember { PlayerFactory.create(context, config.copy(autoFrameRate = false), live = true, audioDelay = audioDelay, audioTap = audioTap) }
+    val player = remember { PlayerFactory.create(context, config.copy(autoFrameRate = false), live = true, audioDelay = audioDelay) }
     // The channel as it's recorded, for pause and rewind: up to 2 GB, or a third of the free space.
     val timeshift = remember {
         val dir = java.io.File(context.cacheDir, "timeshift")
@@ -157,7 +151,6 @@ fun LivePlayerScreen(
     var openedAt by remember { mutableStateOf(LiveTimeshift.Point(0, 0)) }
     var playingMs by remember { mutableLongStateOf(0L) }
     var liveMs by remember { mutableLongStateOf(0L) }
-    var heardUpToMs by remember { mutableLongStateOf(0L) }
     var paused by remember { mutableStateOf(false) }
     // Paused or rewound since tuning in (or going back to live).
     var timeshifted by remember { mutableStateOf(false) }
@@ -181,10 +174,6 @@ fun LivePlayerScreen(
     val upStep = remember { if (repo.upIsNextChannel) 1 else -1 }
     val scope = rememberCoroutineScope()
     var reconnectJob by remember { mutableStateOf<Job?>(null) }
-    var peeking by remember { mutableStateOf(false) }
-    var peekedAt by remember { mutableLongStateOf(0L) }
-    // Counts stream opens (tunes and reconnects): commercial detection starts over on each.
-    var loadGeneration by remember { mutableIntStateOf(0) }
 
     fun showBanner() {
         bannerUntil = System.currentTimeMillis() + BANNER_MS
@@ -194,7 +183,6 @@ fun LivePlayerScreen(
     /** Plays the recording from [point]. */
     fun playFrom(point: LiveTimeshift.Point) {
         openedAt = point
-        loadGeneration++
         buffering = true
         player.setMediaSource(timeshift.mediaSource(point))
         player.prepare()
@@ -214,7 +202,6 @@ fun LivePlayerScreen(
             if (timeshift.failed) {
                 timeshift.start(channel.streamUrl)
                 timeshifted = false
-                heardUpToMs = 0
                 playFrom(timeshift.startPoint())
             } else {
                 playFrom(timeshift.pointAt(playingMs) ?: timeshift.startPoint())
@@ -245,7 +232,6 @@ fun LivePlayerScreen(
         val channel = channels[wrapped]
         timeshift.start(channel.streamUrl)
         timeshifted = false
-        heardUpToMs = 0
         playingMs = 0
         playFrom(timeshift.startPoint())
         showBanner()
@@ -352,12 +338,11 @@ fun LivePlayerScreen(
         }
     }
 
-    // Where playback is in the recording, and how much has been heard (a rewind replays it).
+    // Where playback is in the recording.
     LaunchedEffect(player) {
         while (true) {
             playingMs = openedAt.timeMs + player.currentPosition
             liveMs = timeshift.liveMs
-            if (playingMs > heardUpToMs) heardUpToMs = playingMs
             delay(500)
         }
     }
@@ -422,7 +407,7 @@ fun LivePlayerScreen(
     val current = channels.getOrNull(index)
     LaunchedEffect(current) { LiveSession.playing = current }
     LaunchedEffect(failed) { if (failed != null) LiveSession.ready = false }
-    // Watched for a while: it leads "Continue watching live".
+    // Watched for a while: Live TV opens on it next time.
     LaunchedEffect(current?.id, minimized) {
         if (minimized || current == null) return@LaunchedEffect
         delay(8_000)
@@ -442,30 +427,7 @@ fun LivePlayerScreen(
     val onNow = programs.firstOrNull { it.isAiring(now) }
     val upNext = programs.firstOrNull { it.start >= (onNow?.stop ?: now) }
 
-    // Commercial breaks (CommercialBreaks.kt): cover the picture and mute until the show is back.
-    // OK during a break ("watch anyway") uncovers it until the next one; OK again soon after
-    // says it wasn't a commercial, and it's never hidden again.
-    // Not while replaying something already heard after a rewind: a repeat it has just heard
-    // would look like a commercial.
-    val replaying = playingMs < heardUpToMs - 2_000
-    val breakAds = rememberCommercialBreak(
-        enabled = config.hideCommercials && !replaying,
-        channelKey = current?.let { "${it.playlistId}:${it.key}" },
-        generation = loadGeneration,
-        tap = audioTap,
-    )
-    val inBreak = breakAds.isNotEmpty()
-    LaunchedEffect(inBreak) { if (!inBreak) peeking = false }
-    val covered = inBreak && !peeking && failed == null
-    var hintVisible by remember { mutableStateOf(false) }
-    LaunchedEffect(peeking, peekedAt) {
-        hintVisible = peeking
-        if (peeking) {
-            delay(NOT_COMMERCIAL_WINDOW_MS)
-            hintVisible = false
-        }
-    }
-    LaunchedEffect(covered, onLivePage) { player.volume = if (covered || onLivePage) 0f else 1f }
+    LaunchedEffect(onLivePage) { player.volume = if (onLivePage) 0f else 1f }
 
     // Full screen, or in the guide's window (off to the side while a panel covers that),
     // zooming between the two.
@@ -485,20 +447,7 @@ fun LivePlayerScreen(
                         longPressHandled = true
                     }
                     if (event.type == KeyEventType.KeyUp) {
-                        if (!longPressHandled) {
-                            when {
-                                covered -> {
-                                    peeking = true
-                                    peekedAt = System.currentTimeMillis()
-                                }
-                                hintVisible && inBreak -> {
-                                    val ids = breakAds
-                                    scope.launch(Dispatchers.Default) { Commercials.detector(context).notCommercial(ids) }
-                                    hintVisible = false
-                                }
-                                else -> overlay = LiveOverlay.Channels
-                            }
-                        }
+                        if (!longPressHandled) overlay = LiveOverlay.Channels
                         longPressHandled = false
                     }
                     return@onPreviewKeyEvent true
@@ -534,19 +483,7 @@ fun LivePlayerScreen(
             .focusRequester(rootFocus)
             .focusable(enabled = !minimized),
     ) {
-        // During a covered break the picture keeps playing (muted) as a small preview; the cover
-        // leaves a window over exactly this spot (CommercialBreaks.kt).
-        Box(
-            if (covered && current != null && !minimized) {
-                Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(end = PreviewMargin, bottom = PreviewMargin)
-                    .size(PreviewWidth, PreviewHeight)
-            } else {
-                Modifier.fillMaxSize()
-            },
-            contentAlignment = Alignment.Center,
-        ) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             AndroidView(
                 factory = { ctx ->
                     SurfaceView(ctx).apply {
@@ -564,30 +501,6 @@ fun LivePlayerScreen(
                     AsyncImage(LiveSession.artwork, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                 }
             }
-        }
-
-        AnimatedVisibility(visible = covered && current != null && !minimized, enter = fadeIn(tween(350)), exit = fadeOut(tween(700))) {
-            current?.let { CommercialCover(it, onNow?.title) }
-        }
-        if (minimized && covered) {
-            Text(
-                "Commercial",
-                style = MaterialTheme.typography.labelMedium,
-                color = Color.White,
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .padding(8.dp)
-                    .background(Color.Black.copy(alpha = 0.7f), RoundedCornerShape(4.dp))
-                    .padding(horizontal = 6.dp, vertical = 2.dp),
-            )
-        }
-        AnimatedVisibility(
-            visible = hintVisible && inBreak && !minimized,
-            enter = fadeIn(tween(200)),
-            exit = fadeOut(tween(300)),
-            modifier = Modifier.align(Alignment.TopCenter).padding(top = 40.dp),
-        ) {
-            NotCommercialHint()
         }
 
         if (buffering && failed == null && current != null && minimized) {

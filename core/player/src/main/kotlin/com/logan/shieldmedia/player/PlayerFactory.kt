@@ -24,8 +24,6 @@ data class PlaybackConfig(
     val userAgent: String = "ShieldMedia/0.1",
     /** Live TV: how much video to hold before starting (and twice that after a stall). */
     val liveBufferMs: Int = 3_000,
-    /** Live TV: cover the picture during detected commercial breaks. */
-    val hideCommercials: Boolean = false,
     /** Preferred audio language codes ("en", "eng"), best first; empty: the file's default track. */
     val audioLanguages: List<String> = listOf("en", "eng"),
 )
@@ -33,20 +31,16 @@ data class PlaybackConfig(
 object PlayerFactory {
     private const val VOD_BUFFER_BYTES = 200 * 1024 * 1024
 
-    /**
-     * [live]: small start buffer so channel changes are fast (TiviMate-style zapping).
-     * [audioTap]: gets a copy of the decoded audio (commercial detection).
-     */
+    /** [live]: small start buffer so channel changes are fast (TiviMate-style zapping). */
     fun create(
         context: Context,
         config: PlaybackConfig,
         live: Boolean = false,
         audioDelay: AudioDelay = AudioDelay(),
-        audioTap: AudioTap? = null,
     ): ExoPlayer {
         // Platform (hardware) decoders first; FFmpeg only for formats the Shield can't decode itself
         // (TrueHD, DTS, DTS-HD when passthrough is off).
-        val renderers = ShieldRenderersFactory(context, config.audioPassthrough, audioDelay, audioTap)
+        val renderers = ShieldRenderersFactory(context, config.audioPassthrough, audioDelay)
             .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
             .setEnableDecoderFallback(true)
 
@@ -125,7 +119,6 @@ private class ShieldRenderersFactory(
     context: Context,
     private val passthrough: Boolean,
     private val audioDelay: AudioDelay,
-    private val audioTap: AudioTap?,
 ) : DefaultRenderersFactory(context) {
 
     override fun buildAudioSink(
@@ -139,7 +132,6 @@ private class ShieldRenderersFactory(
             @Suppress("DEPRECATION")
             builder.setAudioCapabilities(AudioCapabilities.DEFAULT_AUDIO_CAPABILITIES)
         }
-        audioTap?.let { builder.setAudioProcessors(arrayOf(it.processor)) }
         return DelayedAudioSink(builder.build(), audioDelay)
     }
 }

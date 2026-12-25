@@ -18,7 +18,6 @@ data class PlayerSettings(
     val showStatsOverlay: Boolean = false,
     val liveBuffer: LiveBuffer = LiveBuffer.Balanced,
     val uiSize: UiSize = UiSize.Standard,
-    val hideCommercials: Boolean = true,
     /** Audio track to start on when a file has several (e.g. English over an Italian default). */
     val audioLanguage: AudioLanguage = AudioLanguage.English,
     /** Home's movie rows keep to major releases; the Movies section still shows everything. */
@@ -57,7 +56,6 @@ class SettingsRepository(private val context: Context) {
         val StatsOverlay = booleanPreferencesKey("stats_overlay")
         val LiveBufferKey = intPreferencesKey("live_buffer")
         val UiSizeKey = intPreferencesKey("ui_size")
-        val HideCommercials = booleanPreferencesKey("hide_commercials")
         val AudioLanguageKey = intPreferencesKey("audio_language")
         val HomeMajorTitles = booleanPreferencesKey("home_major_titles")
     }
@@ -69,7 +67,6 @@ class SettingsRepository(private val context: Context) {
             showStatsOverlay = p[Keys.StatsOverlay] ?: false,
             liveBuffer = LiveBuffer.entries.getOrNull(p[Keys.LiveBufferKey] ?: -1) ?: LiveBuffer.Balanced,
             uiSize = UiSize.entries.getOrNull(p[Keys.UiSizeKey] ?: -1) ?: UiSize.Standard,
-            hideCommercials = p[Keys.HideCommercials] ?: true,
             audioLanguage = AudioLanguage.entries.getOrNull(p[Keys.AudioLanguageKey] ?: -1) ?: AudioLanguage.English,
             homeMajorTitles = p[Keys.HomeMajorTitles] ?: false,
         )
@@ -91,9 +88,6 @@ class SettingsRepository(private val context: Context) {
         context.dataStore.edit { it[Keys.LiveBufferKey] = value.ordinal }
     }
 
-    suspend fun setHideCommercials(value: Boolean) {
-        context.dataStore.edit { it[Keys.HideCommercials] = value }
-    }
 
     suspend fun setHomeMajorTitles(value: Boolean) {
         context.dataStore.edit { it[Keys.HomeMajorTitles] = value }

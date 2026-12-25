@@ -217,11 +217,6 @@ fun SettingsScreen(
                                         }
                                     },
                                     {
-                                        SwitchRow("Hide commercials (beta)", settings.hideCommercials, "Learns commercials as they repeat") {
-                                            scope.launch { repository.setHideCommercials(it) }
-                                        }
-                                    },
-                                    {
                                         // Cycles Fast -> Balanced -> Stable.
                                         ActionRow("Buffer", settings.liveBuffer.detail, value = settings.liveBuffer.label) {
                                             val next = LiveBuffer.entries[(settings.liveBuffer.ordinal + 1) % LiveBuffer.entries.size]

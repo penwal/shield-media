@@ -152,7 +152,7 @@ class LiveHomeViewModel(private val repo: IptvRepository) : ViewModel() {
         return kept + fresh.filter { it.channel.id !in ids }
     }
 
-    /** Back from watching: "Continue watching live" has changed. */
+    /** Back from watching: what's on may have changed. */
     fun reload() {
         viewModelScope.launch { repo.activePlaylistId.value.takeIf { it != 0L }?.let { refresh(it) } }
     }
@@ -250,7 +250,7 @@ internal fun LiveHome(
         }
     }
     val firstKey = remember(rows) {
-        listOf("favorites" to rows.favorites, "recent" to rows.recent, "now" to rows.now, "sports" to rows.sports, "movies" to rows.movies, "news" to rows.news, "soon" to rows.soon, "loops" to rows.loops)
+        listOf("favorites" to rows.favorites, "now" to rows.now, "sports" to rows.sports, "movies" to rows.movies, "news" to rows.news, "soon" to rows.soon, "loops" to rows.loops)
             .firstOrNull { it.second.isNotEmpty() }?.let { (row, list) -> "$row/${list.first().channel.id}" }
     }
 
@@ -325,7 +325,6 @@ internal fun LiveHome(
                             }
                         }
                         cards("favorites", "Favorite channels", rows.favorites, ChannelFilter.Favorites)
-                        cards("recent", "Continue watching live", rows.recent)
                         cards("now", "On now", rows.now, all = true)
                         cards("sports", "Live sports", rows.sports)
                         cards("movies", "Movies on now", rows.movies)
