@@ -52,6 +52,7 @@ import com.logan.shieldmedia.designsystem.ShieldColors
 import com.logan.shieldmedia.designsystem.Spacing
 import com.logan.shieldmedia.plex.PlexSession
 import com.logan.shieldmedia.iptv.IptvRepository
+import com.logan.shieldmedia.iptv.football.FootballVision
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -91,7 +92,9 @@ fun SettingsScreen(
     onOpenIptvSources: () -> Unit,
     onOpenPlayerTest: () -> Unit,
     iptv: IptvRepository,
+    footballVision: FootballVision,
 ) {
+    val footballState by footballVision.state.collectAsState()
     val settings by repository.playerSettings.collectAsState(initial = PlayerSettings())
     val plexState by plexSession.state.collectAsState()
     val plexUser by produceState<String?>(null, plexState) {
@@ -214,6 +217,18 @@ fun SettingsScreen(
                                         SwitchRow("Up button goes to the next channel", upIsNext, "Off: the Up button goes to the previous channel") {
                                             iptv.upIsNextChannel = it
                                             upIsNext = it
+                                        }
+                                    },
+                                    {
+                                        val detail = when (val s = footballState) {
+                                            is FootballVision.State.Downloading -> "Getting ready: ${s.percent}% downloaded"
+                                            FootballVision.State.Failed -> "Couldn't get ready. Turn it off and on to try again"
+                                            FootballVision.State.TooSlow -> "This device is too slow for it"
+                                            else -> "Covers and mutes commercials during games. Downloads 88 MB the first time"
+                                        }
+                                        SwitchRow("Hide ads during football (beta)", settings.hideFootballAds, detail) {
+                                            if (it) footballVision.prepare()
+                                            scope.launch { repository.setHideFootballAds(it) }
                                         }
                                     },
                                     {

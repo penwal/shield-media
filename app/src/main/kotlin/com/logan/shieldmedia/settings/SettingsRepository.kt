@@ -22,6 +22,8 @@ data class PlayerSettings(
     val audioLanguage: AudioLanguage = AudioLanguage.English,
     /** Home's movie rows keep to major releases; the Movies section still shows everything. */
     val homeMajorTitles: Boolean = false,
+    /** Live TV: covers the commercials during football games. */
+    val hideFootballAds: Boolean = false,
 )
 
 /** [codes]: ISO 639-1 and 639-2 forms, as files and Plex tag them. Empty: the file's own default. */
@@ -58,6 +60,7 @@ class SettingsRepository(private val context: Context) {
         val UiSizeKey = intPreferencesKey("ui_size")
         val AudioLanguageKey = intPreferencesKey("audio_language")
         val HomeMajorTitles = booleanPreferencesKey("home_major_titles")
+        val HideFootballAds = booleanPreferencesKey("hide_football_ads")
     }
 
     val playerSettings: Flow<PlayerSettings> = context.dataStore.data.map { p ->
@@ -69,6 +72,7 @@ class SettingsRepository(private val context: Context) {
             uiSize = UiSize.entries.getOrNull(p[Keys.UiSizeKey] ?: -1) ?: UiSize.Standard,
             audioLanguage = AudioLanguage.entries.getOrNull(p[Keys.AudioLanguageKey] ?: -1) ?: AudioLanguage.English,
             homeMajorTitles = p[Keys.HomeMajorTitles] ?: false,
+            hideFootballAds = p[Keys.HideFootballAds] ?: false,
         )
     }
 
@@ -88,6 +92,10 @@ class SettingsRepository(private val context: Context) {
         context.dataStore.edit { it[Keys.LiveBufferKey] = value.ordinal }
     }
 
+
+    suspend fun setHideFootballAds(value: Boolean) {
+        context.dataStore.edit { it[Keys.HideFootballAds] = value }
+    }
 
     suspend fun setHomeMajorTitles(value: Boolean) {
         context.dataStore.edit { it[Keys.HomeMajorTitles] = value }

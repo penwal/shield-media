@@ -12,6 +12,8 @@ import com.logan.shieldmedia.player.mpv.Libmpv.Companion.FORMAT_DOUBLE
 import com.logan.shieldmedia.player.mpv.Libmpv.Companion.FORMAT_FLAG
 import com.logan.shieldmedia.player.mpv.Libmpv.Companion.FORMAT_INT64
 import com.logan.shieldmedia.player.mpv.Libmpv.Companion.FORMAT_NONE
+import com.logan.shieldmedia.iptv.football.shrinkFrame
+import com.sun.jna.Memory
 import com.sun.jna.Pointer
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -313,6 +315,29 @@ class MpvPlayer(
         }.getOrNull()
     }
 
+    /** Held while mpv hands over a picture, so it isn't shut down in the middle of that. */
+    private val pictureLock = Any()
+
+    /** The video frame on now, made small ([shrinkFrame]); null when there isn't one. Not on the UI thread. */
+    fun smallPicture(): ByteArray? = synchronized(pictureLock) {
+        val c = ctx ?: return null
+        val node = Memory(16).apply { clear() }
+        // The video alone, at its own size: no subtitles, and no margins or fading from the window.
+        if (lib.mpv_command_ret(c, arrayOf("screenshot-raw", "video", null), node) < 0) return null
+        try {
+            val entries = mpvNodeMap(node)
+            val width = entries["w"]?.getLong(0)?.toInt() ?: return null
+            val height = entries["h"]?.getLong(0)?.toInt() ?: return null
+            val stride = entries["stride"]?.getLong(0) ?: return null
+            val data = entries["data"]?.takeIf { it.getInt(8) == Libmpv.FORMAT_BYTE_ARRAY }?.getPointer(0) ?: return null
+            val pixels = data.getPointer(0)
+            if (width < 2 || height < 2 || data.getLong(8) < stride * (height - 1) + width * 4L) return null
+            shrinkFrame(width, height) { row, into -> pixels.read(row * stride, into, 0, width * 4) }
+        } finally {
+            lib.mpv_free_node_contents(node)
+        }
+    }
+
     /** Picks an audio track by mpv id. */
     fun selectAudio(id: Int) = setProperty("aid", id.toString())
 
@@ -340,6 +365,7 @@ class MpvPlayer(
         renderer = null
         lib.mpv_wakeup(c)
         eventThread?.join(2_000)
+        synchronized(pictureLock) { }
         lib.mpv_terminate_destroy(c)
     }
 

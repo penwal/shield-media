@@ -22,6 +22,12 @@ class AppContainer {
     val plexLibrary = PlexLibrary(plexSession)
     val downloads = DownloadManager(okHttp, plexSession, plexLibrary)
     val iptv = IptvRepository(okHttp).also { it.art.lookup = plexLibrary::backdropFor }
+    val footballVision = com.logan.shieldmedia.iptv.football.FootballVision(
+        okHttp,
+        java.io.File(com.logan.shieldmedia.platform.AppDirs.data, "football-clip.onnx"),
+        threads = 2,
+        log = { com.logan.shieldmedia.platform.Log.w("Football", it) },
+    )
     val iptvVod = IptvVodRepository(iptv)
     val together = WatchTogether(plexSession, plexLibrary, APP_VERSION)
     val updater = com.logan.shieldmedia.update.AppUpdater(okHttp)

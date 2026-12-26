@@ -11,7 +11,7 @@ A Plex and live TV app, in three versions:
 What they do:
 
 - **Plex**: plays your movies and shows at full original quality (4K, HDR, Dolby Vision, lossless audio), with Rotten Tomatoes scores, collections and a Home screen that can keep to major releases.
-- **Live TV**: add your own IPTV provider (Xtream Codes login or an M3U link) for channels, a TV guide with search, catch-up, movies and series.
+- **Live TV**: add your own IPTV provider (Xtream Codes login or an M3U link) for channels, a TV guide with search, catch-up, movies and series. On Windows and Android it can cover and mute the ads during football games (beta, off by default).
 - **Blu-Ray room**: a cinema-style browsing mode for Plex libraries with "Blu-Ray" or "Remux" in their name.
 - **Watch together**: host a room and your Plex friends join it. The host picks something, and everyone can pause, skip and rewind, each at their own quality.
 

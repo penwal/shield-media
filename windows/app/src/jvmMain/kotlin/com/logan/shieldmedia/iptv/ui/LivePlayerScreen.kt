@@ -68,7 +68,9 @@ import androidx.compose.ui.input.pointer.onPointerEvent
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
@@ -82,6 +84,7 @@ import com.logan.shieldmedia.iptv.Channel
 import com.logan.shieldmedia.iptv.ChannelFilter
 import com.logan.shieldmedia.iptv.IptvRepository
 import com.logan.shieldmedia.iptv.Program
+import com.logan.shieldmedia.iptv.football.FootballVision
 import com.logan.shieldmedia.platform.formatClock
 import com.logan.shieldmedia.player.HiddenPointer
 import com.logan.shieldmedia.player.OptionsPanel
@@ -155,6 +158,7 @@ private enum class LiveOverlay { None, Channels, Options }
 @Composable
 fun LivePlayerScreen(
     repo: IptvRepository,
+    footballVision: FootballVision,
     playlistId: Long,
     filter: ChannelFilter,
     startChannelId: Long,
@@ -198,6 +202,7 @@ fun LivePlayerScreen(
     var reconnectJob by remember { mutableStateOf<Job?>(null) }
     // Counts stream opens (tunes and reconnects).
     var loadGeneration by remember { mutableIntStateOf(0) }
+    var overlaySize by remember { mutableStateOf(IntSize.Zero) }
 
     fun openStream(url: String) {
         loadGeneration++
@@ -378,13 +383,42 @@ fun LivePlayerScreen(
     val onNow = programs.firstOrNull { it.isAiring(now) }
     val upNext = programs.firstOrNull { it.start >= (onNow?.stop ?: now) }
 
-    LaunchedEffect(muted, fade) { player.setProperty("mute", if (muted || fade) "yes" else "no") }
+    // Commercials during football (FootballBreaks.kt): cover the picture and mute until the game is
+    // back, with the live picture small in a corner. Enter ("show the game") uncovers it, and it
+    // stays that way until the game has been on for a while.
+    val football = rememberFootballStatus(
+        vision = footballVision,
+        enabled = config.hideFootballAds,
+        channelKey = current?.let { "${it.playlistId}:${it.key}" },
+        generation = loadGeneration,
+        player = player,
+    )
+    var showAnyway by remember(current?.id) { mutableStateOf(false) }
+    LaunchedEffect(football.commercial, showAnyway) {
+        if (football.commercial || !showAnyway) return@LaunchedEffect
+        delay(20_000)
+        showAnyway = false
+    }
+    val covered = football.commercial && !showAnyway && !minimized && failed == null && current != null
+    LaunchedEffect(muted, covered, fade) { player.setProperty("mute", if (muted || covered || fade) "yes" else "no") }
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    LaunchedEffect(covered, overlaySize) {
+        val margins = if (covered) with(density) { previewMargins(overlaySize) } else null
+        listOf("left", "right", "top", "bottom").forEachIndexed { i, side ->
+            player.setProperty("video-margin-ratio-$side", "%.4f".format(java.util.Locale.ROOT, margins?.get(i) ?: 0.0))
+        }
+    }
+    fun showGame() {
+        com.logan.shieldmedia.platform.Log.i("Football", "Shown again by hand")
+        showAnyway = true
+    }
 
     fun onKey(event: KeyEvent): Boolean {
         if (event.type != KeyEventType.KeyDown) return false
         if (overlay != LiveOverlay.None) return false
         val ch = event.utf16CodePoint.toChar()
         when {
+            covered && (event.key == Key.Enter || event.key == Key.NumPadEnter) -> showGame()
             ch.isDigit() -> if (numberEntry.length < 5) numberEntry += ch
             event.key == Key.DirectionUp -> tune(index + upStep)
             event.key == Key.DirectionDown -> tune(index - upStep)
@@ -408,10 +442,12 @@ fun LivePlayerScreen(
         return true
     }
 
+    val footballInfo by androidx.compose.runtime.rememberUpdatedState(football.info)
     LaunchedEffect(statsVisible) {
         while (statsVisible) {
             val snap = mpvStats(player)
-            statsSnapshot = channels.getOrNull(index)?.let { PlaybackStats(listOf("Channel" to "${it.number}  ${it.name}") + snap.lines) } ?: snap
+            val more = listOfNotNull(channels.getOrNull(index)?.let { "Channel" to "${it.number}  ${it.name}" }, footballInfo?.let { "Football" to it })
+            statsSnapshot = PlaybackStats(more + snap.lines)
             delay(1_000)
         }
     }
@@ -427,6 +463,7 @@ fun LivePlayerScreen(
         Box(
             Modifier
                 .fillMaxSize()
+                .onSizeChanged { overlaySize = it }
                 .onPointerEvent(PointerEventType.Move) { e ->
                     // Only real movement counts (Windows also reports a "move" on going full
                     // screen or hiding the cursor, which kept the controls up).
@@ -456,6 +493,9 @@ fun LivePlayerScreen(
                 }
                 .then(if (!controlsVisible && overlay == LiveOverlay.None) Modifier.pointerHoverIcon(HiddenPointer) else Modifier),
         ) {
+            AnimatedVisibility(visible = covered, enter = fadeIn(tween(350)), exit = fadeOut(tween(300))) {
+                current?.let { CommercialCover(it, onNow?.title, onShowGame = ::showGame) }
+            }
             if ((buffering || !loaded) && failed == null && current != null) {
                 Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
                     AsyncImage(current.logo, contentDescription = null, contentScale = ContentScale.Fit, modifier = Modifier.size(160.dp, 90.dp))

@@ -7,6 +7,18 @@ plugins {
     alias(libs.plugins.compose)
 }
 
+// Runs the image model that spots football (iptv/football). The published library carries every
+// system's native code; only 64-bit Windows' goes in the app.
+val onnxruntime: Configuration by configurations.creating { isTransitive = false }
+dependencies { onnxruntime(libs.onnxruntime) }
+val onnxruntimeWindows by tasks.registering(Jar::class) {
+    archiveFileName = "onnxruntime-windows.jar"
+    destinationDirectory = layout.buildDirectory.dir("onnxruntime")
+    from({ onnxruntime.map(::zipTree) }) {
+        exclude("ai/onnxruntime/native/linux*/**", "ai/onnxruntime/native/osx*/**", "ai/onnxruntime/native/win-arm64/**", "**/*.pdb", "META-INF/MANIFEST.MF", "META-INF/*.SF", "META-INF/*.RSA")
+    }
+}
+
 kotlin {
     jvmToolchain(17)
     jvm()
@@ -34,6 +46,7 @@ kotlin {
             implementation(libs.sqlite.jdbc)
             implementation(libs.kxml2)
             implementation(libs.jna)
+            implementation(files(onnxruntimeWindows))
             implementation(libs.jna.platform)
             // Watch together: Open Watch Party keeps players in different homes in step.
             implementation(libs.openwatchparty)
@@ -54,7 +67,7 @@ compose.desktop {
         nativeDistributions {
             targetFormats(TargetFormat.Msi, TargetFormat.Exe)
             packageName = "Plex Reforged"
-            packageVersion = "1.5.19"
+            packageVersion = "1.5.20"
             description = "Plex and live TV for Windows"
             vendor = "Logan"
             // libmpv (the video engine) ships next to the app; see native/README.

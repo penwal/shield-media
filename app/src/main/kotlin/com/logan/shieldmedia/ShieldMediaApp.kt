@@ -11,6 +11,7 @@ import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import coil3.request.crossfade
 import com.logan.shieldmedia.iptv.IptvRepository
 import com.logan.shieldmedia.iptv.IptvVodRepository
+import com.logan.shieldmedia.iptv.football.FootballVision
 import com.logan.shieldmedia.plex.PlexLibrary
 import com.logan.shieldmedia.plex.PlexSession
 import com.logan.shieldmedia.settings.SettingsRepository
@@ -34,6 +35,13 @@ class AppContainer(app: Application) {
     val plexLibrary = PlexLibrary(plexSession)
     val iptv = IptvRepository(app, okHttp).also { it.art.lookup = plexLibrary::backdropFor }
     val iptvVod = IptvVodRepository(app, iptv)
+    val footballVision = FootballVision(
+        okHttp,
+        app.noBackupFilesDir.resolve("football-clip.onnx"),
+        // All but one of the Shield's four cores.
+        threads = 3,
+        log = { android.util.Log.w("Football", it) },
+    )
     val updater = AppUpdater(app, okHttp)
     val together = WatchTogether(
         plexSession,

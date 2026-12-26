@@ -112,6 +112,8 @@ private enum class SubtitleSize(val label: String, val scale: Float) {
 
 
 private const val OSD_TIMEOUT_MS = 5_000L
+/** Longer than the panels take to slide away. */
+private const val PANEL_GONE_MS = 350L
 private const val REPORT_INTERVAL_MS = 10_000L
 private const val UP_NEXT_SECONDS = 10
 private const val SEEK_BACK_MS = 10_000L
@@ -495,8 +497,12 @@ fun PlayerScreen(
         }
     }
 
+    var panelWasOpen by remember { mutableStateOf(false) }
     LaunchedEffect(osdVisible, panel) {
-        if (panel != null) return@LaunchedEffect
+        if (panel != null) {
+            panelWasOpen = true
+            return@LaunchedEffect
+        }
         withFrameNanos { } // wait for the OSD to be composed before moving focus into it
         val target = when {
             !osdVisible -> rootFocus
@@ -506,6 +512,12 @@ fun PlayerScreen(
         }
         returnFocus = null
         runCatching { target.requestFocus() }
+        if (panelWasOpen) {
+            // A closing panel keeps the focus until it has slid away: ask again once it's gone.
+            delay(PANEL_GONE_MS)
+            panelWasOpen = false
+            runCatching { target.requestFocus() }
+        }
     }
 
     BackHandler {

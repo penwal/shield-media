@@ -38,6 +38,7 @@ import androidx.compose.runtime.remember
 import com.logan.shieldmedia.iptv.ChannelFilter
 import com.logan.shieldmedia.iptv.DEFAULT_USER_AGENT
 import com.logan.shieldmedia.iptv.IptvRepository
+import com.logan.shieldmedia.iptv.football.FootballVision
 import com.logan.shieldmedia.iptv.ui.LivePlayerScreen
 import com.logan.shieldmedia.iptv.ui.IptvVodPlayerRoute
 import com.logan.shieldmedia.iptv.ui.VodPlayRequest
@@ -87,6 +88,7 @@ fun VodPlayRoute(container: AppContainer, request: VodPlayRequest, onExit: () ->
 @Composable
 fun LiveRoute(
     repo: IptvRepository,
+    footballVision: FootballVision,
     settingsRepository: SettingsRepository,
     playlistId: Long,
     filter: ChannelFilter,
@@ -102,6 +104,7 @@ fun LiveRoute(
             showStats = s.showStatsOverlay,
             userAgent = repo.userAgent(playlistId) ?: DEFAULT_USER_AGENT,
             liveBufferMs = s.liveBuffer.millis,
+            hideFootballAds = s.hideFootballAds,
             audioLanguages = s.audioLanguage.codes,
         )
     }
@@ -109,7 +112,7 @@ fun LiveRoute(
     if (loaded == null) {
         if (!minimized) Box(Modifier.fillMaxSize().background(Color.Black))
     } else {
-        LivePlayerScreen(repo, playlistId, filter, channelId, loaded, onExit, tuneSeq = tuneSeq, minimized = minimized)
+        LivePlayerScreen(repo, footballVision, playlistId, filter, channelId, loaded, onExit, tuneSeq = tuneSeq, minimized = minimized)
     }
 }
 

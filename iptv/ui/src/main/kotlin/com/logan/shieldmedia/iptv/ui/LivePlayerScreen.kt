@@ -92,6 +92,7 @@ import com.logan.shieldmedia.iptv.Channel
 import com.logan.shieldmedia.iptv.ChannelFilter
 import com.logan.shieldmedia.iptv.IptvRepository
 import com.logan.shieldmedia.iptv.Program
+import com.logan.shieldmedia.iptv.football.FootballVision
 import com.logan.shieldmedia.player.AudioDelay
 import com.logan.shieldmedia.player.OptionsPanel
 import com.logan.shieldmedia.player.PanelRow
@@ -110,6 +111,8 @@ private const val BANNER_MS = 4_000L
 private const val REVEAL_MS = 500
 private const val NUMBER_ENTRY_MS = 1_400L
 private const val MAX_RETRIES = 6
+/** Longer than the panels take to slide away. */
+private const val PANEL_GONE_MS = 350L
 
 private enum class LiveOverlay { None, Channels, Options }
 
@@ -128,6 +131,7 @@ private enum class LiveOverlay { None, Channels, Options }
 @Composable
 fun LivePlayerScreen(
     repo: IptvRepository,
+    footballVision: FootballVision,
     playlistId: Long,
     filter: ChannelFilter,
     startChannelId: Long,
@@ -174,6 +178,7 @@ fun LivePlayerScreen(
     val upStep = remember { if (repo.upIsNextChannel) 1 else -1 }
     val scope = rememberCoroutineScope()
     var reconnectJob by remember { mutableStateOf<Job?>(null) }
+    var videoView by remember { mutableStateOf<SurfaceView?>(null) }
 
     fun showBanner() {
         bannerUntil = System.currentTimeMillis() + BANNER_MS
@@ -389,6 +394,10 @@ fun LivePlayerScreen(
         if (overlay == LiveOverlay.None && !minimized) {
             withFrameNanos { }
             runCatching { rootFocus.requestFocus() }
+            // A panel that's closing keeps the focus until it has slid away, and then the remote
+            // did nothing: ask again once it's gone.
+            delay(PANEL_GONE_MS)
+            runCatching { rootFocus.requestFocus() }
         }
     }
     LaunchedEffect(minimized) {
@@ -427,7 +436,25 @@ fun LivePlayerScreen(
     val onNow = programs.firstOrNull { it.isAiring(now) }
     val upNext = programs.firstOrNull { it.start >= (onNow?.stop ?: now) }
 
-    LaunchedEffect(onLivePage) { player.volume = if (onLivePage) 0f else 1f }
+    // Commercials during football (FootballBreaks.kt): cover the picture and mute until the game is
+    // back, with the live picture small in a corner. OK ("show the game") uncovers it, and it stays
+    // that way until the game has been on for a while.
+    val football = rememberFootballStatus(
+        vision = footballVision,
+        enabled = config.hideFootballAds,
+        channelKey = current?.let { "${it.playlistId}:${it.key}" },
+        waiting = { paused || buffering },
+        positionMs = { playingMs },
+        surface = { videoView },
+    )
+    var showAnyway by remember(current?.id) { mutableStateOf(false) }
+    LaunchedEffect(football.commercial, showAnyway) {
+        if (football.commercial || !showAnyway) return@LaunchedEffect
+        delay(20_000)
+        showAnyway = false
+    }
+    val covered = football.commercial && !showAnyway && !minimized && failed == null && current != null
+    LaunchedEffect(covered, onLivePage) { player.volume = if (covered || onLivePage) 0f else 1f }
 
     // Full screen, or in the guide's window (off to the side while a panel covers that),
     // zooming between the two.
@@ -447,7 +474,14 @@ fun LivePlayerScreen(
                         longPressHandled = true
                     }
                     if (event.type == KeyEventType.KeyUp) {
-                        if (!longPressHandled) overlay = LiveOverlay.Channels
+                        if (!longPressHandled) {
+                            if (covered) {
+                                android.util.Log.i("Football", "Shown again by hand")
+                                showAnyway = true
+                            } else {
+                                overlay = LiveOverlay.Channels
+                            }
+                        }
                         longPressHandled = false
                     }
                     return@onPreviewKeyEvent true
@@ -483,12 +517,25 @@ fun LivePlayerScreen(
             .focusRequester(rootFocus)
             .focusable(enabled = !minimized),
     ) {
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        // During a covered break the picture keeps playing (muted) as a small preview; the cover
+        // leaves a window over exactly this spot (FootballBreaks.kt).
+        Box(
+            if (covered) {
+                Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = PreviewMargin, bottom = PreviewMargin)
+                    .size(PreviewWidth, PreviewHeight)
+            } else {
+                Modifier.fillMaxSize()
+            },
+            contentAlignment = Alignment.Center,
+        ) {
             AndroidView(
                 factory = { ctx ->
                     SurfaceView(ctx).apply {
                         keepScreenOn = true
                         player.setVideoSurfaceView(this)
+                        videoView = this
                     }
                 },
                 modifier = Modifier.aspectRatio(videoAspect),
@@ -501,6 +548,23 @@ fun LivePlayerScreen(
                     AsyncImage(LiveSession.artwork, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                 }
             }
+        }
+
+        AnimatedVisibility(visible = covered, enter = fadeIn(tween(350)), exit = fadeOut(tween(300))) {
+            current?.let { CommercialCover(it, onNow?.title) }
+        }
+        // With "Playback stats" on: what the football check is thinking.
+        football.info?.takeIf { config.showStats && !minimized }?.let {
+            Text(
+                "Football  $it",
+                style = MaterialTheme.typography.labelMedium,
+                color = Color.White,
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(24.dp)
+                    .background(Color.Black.copy(alpha = 0.7f), RoundedCornerShape(6.dp))
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+            )
         }
 
         if (buffering && failed == null && current != null && minimized) {

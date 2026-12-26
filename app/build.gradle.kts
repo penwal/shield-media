@@ -13,8 +13,8 @@ android {
         applicationId = "com.logan.shieldmedia"
         minSdk = 28
         targetSdk = 36
-        versionCode = 28
-        versionName = "1.5.19"
+        versionCode = 29
+        versionName = "1.5.20"
     }
     // The release key lives outside the repo (~/.android/shieldmedia-release.properties). Builds
     // on machines without it fall back to the debug key, so anyone can still build the app.
@@ -47,6 +47,15 @@ android {
     buildFeatures {
         compose = true
     }
+    packaging {
+        // Compressed native code: the football check's library would add 60 MB to the download.
+        jniLibs.useLegacyPackaging = true
+    }
+}
+
+// The football check's library is only for real TVs' processors; -PallAbis adds the emulator's.
+if (!providers.gradleProperty("allAbis").isPresent) {
+    androidComponents.onVariants { it.packaging.jniLibs.excludes.addAll("lib/x86/libonnxruntime*.so", "lib/x86_64/libonnxruntime*.so") }
 }
 
 dependencies {
@@ -67,5 +76,7 @@ dependencies {
     implementation(libs.coil.compose)
     implementation(libs.coil.network.okhttp)
     implementation(libs.okhttp)
+    // Runs the image model that spots football (shared: iptv/football).
+    implementation(libs.onnxruntime.android)
     debugImplementation(libs.androidx.compose.ui.tooling)
 }

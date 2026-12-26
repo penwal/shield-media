@@ -15,6 +15,7 @@ kxml = "2.3.0"
 jna = "5.19.1"
 openwatchparty = "1.1.2"
 ktor = "3.6.0"
+onnxruntime = "1.32.0"
 
 [libraries]
 zxing-core = { module = "com.google.zxing:core", version.ref = "zxing" }
@@ -35,6 +36,7 @@ jna = { module = "net.java.dev.jna:jna", version.ref = "jna" }
 openwatchparty = { module = "party.openwatch:openwatchparty", version.ref = "openwatchparty" }
 ktor-client-okhttp = { module = "io.ktor:ktor-client-okhttp", version.ref = "ktor" }
 jna-platform = { module = "net.java.dev.jna:jna-platform", version.ref = "jna" }
+onnxruntime = { module = "com.microsoft.onnxruntime:onnxruntime", version.ref = "onnxruntime" }
 
 [plugins]
 kotlin-multiplatform = { id = "org.jetbrains.kotlin.multiplatform", version.ref = "kotlin" }

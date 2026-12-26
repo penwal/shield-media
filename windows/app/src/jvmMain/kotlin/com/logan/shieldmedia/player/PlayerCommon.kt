@@ -88,6 +88,8 @@ data class PlaybackConfig(
     val userAgent: String = "ShieldMedia/1.0 (Windows)",
     /** Live TV: how much video to hold before starting. */
     val liveBufferMs: Int = 3_000,
+    /** Live TV: cover the commercials during football (iptv/football). */
+    val hideFootballAds: Boolean = false,
 )
 
 /** mpv options that follow from [PlaybackConfig]. */

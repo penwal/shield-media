@@ -640,6 +640,7 @@ private fun MainScaffold(
                             onOpenIptvSources = { navController.navigate(IPTV_SOURCES_ROUTE) },
                             onOpenPlayerTest = { navController.navigate(PLAYER_TEST_ROUTE) },
                             iptv = container.iptv,
+                            footballVision = container.footballVision,
                         )
                     }
                     composable(PLAYER_TEST_ROUTE) { PlayerTestScreen(onPlay) }
@@ -692,6 +693,7 @@ private fun LiveLayer(container: AppContainer, rootNav: androidx.navigation.NavH
     androidx.compose.runtime.key(request.playlistId) {
         LiveRoute(
             repo = container.iptv,
+            footballVision = container.footballVision,
             settingsRepository = container.settings,
             playlistId = request.playlistId,
             filter = request.filter,

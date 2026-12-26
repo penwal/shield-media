@@ -24,6 +24,8 @@ data class PlaybackConfig(
     val userAgent: String = "ShieldMedia/0.1",
     /** Live TV: how much video to hold before starting (and twice that after a stall). */
     val liveBufferMs: Int = 3_000,
+    /** Live TV: cover the commercials during football (iptv/football). */
+    val hideFootballAds: Boolean = false,
     /** Preferred audio language codes ("en", "eng"), best first; empty: the file's default track. */
     val audioLanguages: List<String> = listOf("en", "eng"),
 )

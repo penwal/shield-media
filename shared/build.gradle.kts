@@ -27,4 +27,7 @@ dependencies {
     // Only the XmlPullParser interface, to compile against: Android has it built in, and the
     // Windows app ships kxml2. Each app passes its own parser in (IptvRepository).
     compileOnly(libs.kxml2)
+    // Runs the image model that spots football (iptv/football); the same classes on both. Each app
+    // ships the build for its own system.
+    compileOnly(libs.onnxruntime)
 }

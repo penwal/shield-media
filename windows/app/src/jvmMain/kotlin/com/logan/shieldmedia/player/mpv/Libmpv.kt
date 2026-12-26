@@ -22,6 +22,8 @@ internal interface Libmpv : Library {
     fun mpv_set_property_string(ctx: Pointer, name: String, value: String): Int
     fun mpv_get_property_string(ctx: Pointer, name: String): Pointer?
     fun mpv_command(ctx: Pointer, args: Array<String?>): Int
+    fun mpv_command_ret(ctx: Pointer, args: Array<String?>, result: Pointer): Int
+    fun mpv_free_node_contents(node: Pointer)
     fun mpv_command_async(ctx: Pointer, replyUserdata: Long, args: Array<String?>): Int
     fun mpv_observe_property(ctx: Pointer, replyUserdata: Long, name: String, format: Int): Int
     fun mpv_wait_event(ctx: Pointer, timeout: Double): Pointer
@@ -47,6 +49,8 @@ internal interface Libmpv : Library {
         const val FORMAT_FLAG = 3
         const val FORMAT_INT64 = 4
         const val FORMAT_DOUBLE = 5
+        const val FORMAT_NODE_MAP = 8
+        const val FORMAT_BYTE_ARRAY = 9
 
         const val EVENT_SHUTDOWN = 1
         const val EVENT_LOG_MESSAGE = 2
@@ -90,6 +94,15 @@ internal class MpvEvent(p: Pointer) {
     val error: Int = p.getInt(4)
     val replyUserdata: Long = p.getLong(8)
     val data: Pointer? = p.getPointer(16)
+}
+
+/** The entries of an mpv_node that holds a map: each value's node, by name (x64 layout). */
+internal fun mpvNodeMap(node: Pointer): Map<String, Pointer> {
+    if (node.getInt(8) != Libmpv.FORMAT_NODE_MAP) return emptyMap()
+    val list = node.getPointer(0) ?: return emptyMap()
+    val values = list.getPointer(8)
+    val keys = list.getPointer(16)
+    return (0 until list.getInt(0)).associate { keys.getPointer(it * 8L).getString(0, "UTF-8") to values.share(it * 16L) }
 }
 
 /** mpv_event_property: char* name, int format, void* data. */
