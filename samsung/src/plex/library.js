@@ -30,6 +30,10 @@ export const hiddenNow = signal(new Set());
 const runSeed = Math.floor(Math.random() * 2 ** 31);
 const hash = (s) => [...s].reduce((h, c) => (Math.imul(h, 31) + c.charCodeAt(0)) | 0, 0);
 
+/** "App Configurations": a library whose video has live TV and TMDB details in its description (setup.js). */
+const isSetupLibrary = (title) => /^app\s*config(uration)?s?$/i.test((title || '').trim());
+const withoutSetup = (hub) => ({ ...hub, Metadata: (hub.Metadata || []).filter((m) => !isSetupLibrary(m.librarySectionTitle)) });
+
 /** Everything a Plex screen needs, for one server and one profile. */
 export class Plex {
   constructor(server) {
@@ -43,8 +47,15 @@ export class Plex {
 
   // ---- rows, libraries, titles ----
 
-  async sections() { return (await this.get('/library/sections')).Directory || []; }
-  async continueWatching() { return ((await this.get('/hubs/continueWatching', { count: 20 })).Hub || [])[0] || null; }
+  /** The server's libraries, without the one that only holds this app's setup. */
+  async sections() { return ((await this.get('/library/sections')).Directory || []).filter((s) => !isSetupLibrary(s.title)); }
+  /** The descriptions in the setup library; none when this account can't see one. */
+  async setupTexts() {
+    const found = ((await this.get('/library/sections')).Directory || []).filter((s) => isSetupLibrary(s.title));
+    const items = await Promise.all(found.map((s) => this.sectionItems(s.key, 0, 20)));
+    return items.flatMap((x) => x.items).map((m) => [m.summary, m.tagline].filter(Boolean).join('\n')).filter((t) => t.trim());
+  }
+  async continueWatching() { return ((await this.get('/hubs/continueWatching', { count: 20 })).Hub || []).map(withoutSetup)[0] || null; }
   async sectionHubs(key) { return (await this.get(`/hubs/sections/${key}`, { count: 20 })).Hub || []; }
 
   async sectionItems(key, start, size, sort = 'titleSort', { genre = null, unwatched = false } = {}) {
@@ -65,7 +76,7 @@ export class Plex {
   }
 
   async children(ratingKey) { return (await this.get(`/library/metadata/${ratingKey}/children`, { includeImages: 1 })).Metadata || []; }
-  async search(query) { return ((await this.get('/hubs/search', { query, limit: 20 })).Hub || []).filter((h) => (h.Metadata || []).length); }
+  async search(query) { return ((await this.get('/hubs/search', { query, limit: 20 })).Hub || []).map(withoutSetup).filter((h) => h.Metadata.length); }
 
   // ---- pictures, resized by the server ----
 

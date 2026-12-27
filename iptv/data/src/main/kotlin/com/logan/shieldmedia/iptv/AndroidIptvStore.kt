@@ -98,6 +98,10 @@ internal class AndroidIptvStore(context: Context) :
         delete("playlists", "id = ?", args)
     }
 
+    override fun setPassword(id: Long, password: String) {
+        writableDatabase.update("playlists", ContentValues().apply { put("password", password) }, "id = ?", arrayOf(id.toString()))
+    }
+
     override fun markSynced(id: Long, epg: Boolean) {
         writableDatabase.update(
             "playlists",

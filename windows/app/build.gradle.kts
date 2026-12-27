@@ -52,7 +52,18 @@ kotlin {
             implementation(libs.openwatchparty)
             implementation(libs.ktor.client.okhttp)
         }
+        jvmTest.dependencies {
+            implementation(kotlin("test"))
+        }
     }
+}
+
+// Tests keep their settings and database in the build folder, never in the real app's.
+tasks.withType<Test>().configureEach {
+    val home = layout.buildDirectory.dir("test-home").get().asFile
+    environment("APPDATA", home.path)
+    environment("LOCALAPPDATA", home.path)
+    doFirst { home.deleteRecursively() }
 }
 
 compose.resources {
@@ -67,7 +78,7 @@ compose.desktop {
         nativeDistributions {
             targetFormats(TargetFormat.Msi, TargetFormat.Exe)
             packageName = "Plex Reforged"
-            packageVersion = "1.5.22"
+            packageVersion = "1.5.23"
             description = "Plex and live TV for Windows"
             vendor = "Logan"
             // libmpv (the video engine) ships next to the app; see native/README.

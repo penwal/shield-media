@@ -67,7 +67,7 @@ export async function request(url, { method = 'GET', token, timeout = 20000, ple
 
 export const getJson = async (url, opts) => JSON.parse(await request(url, opts));
 
-const ACCOUNT = ['authToken', 'accountToken', 'profileName', 'server'];
+const ACCOUNT = ['authToken', 'accountToken', 'profileName', 'server', 'setupDone'];
 
 /**
  * What [PlexSession.state] holds: {is: 'loading' | 'signedOut' | 'choose' | 'ready' | 'error'},

@@ -10,6 +10,7 @@ import { LivePage } from './screens/live.js';
 import { ForYouPage, HomePage, LibraryPage, SearchPage, homeReady } from './screens/plex.js';
 import { VaultPage } from './screens/vault.js';
 import { isPremium } from './plex/library.js';
+import { startSetup } from './setup.js';
 import { settings } from './store.js';
 import { h, mark, sleep } from './ui/dom.js';
 import { focus, listen } from './ui/focus.js';
@@ -199,6 +200,7 @@ listen((name, repeat) => {
 
 const loading = welcome();
 iptv.load();
+startSetup(); // live TV and the TMDB key, from the "App Configurations" library in Plex
 session.start().then(async () => {
   if (session.state.value.is !== 'ready') return;
   // An account with more than one Home profile asks who's watching, every time the app starts.

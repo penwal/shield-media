@@ -59,6 +59,8 @@ fun main() {
     val container = AppContainer()
     val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     appScope.launch { container.plexSession.start() }
+    // Live TV and the TMDB key, from the "App Configurations" library in Plex.
+    appScope.launch { container.setup.run() }
     // What commercial hiding (removed after 1.5.18) left behind.
     appScope.launch(Dispatchers.IO) {
         listOf("commercials.bin", "commercials-recent.bin", "commercial-check").forEach { AppDirs.data.resolve(it).deleteRecursively() }

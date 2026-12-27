@@ -62,6 +62,22 @@ Samsung doesn't let you install apps from a link, so this is done once from a Wi
 
 More help is in [samsung/README.md](samsung/README.md).
 
+## Set up live TV on every device at once (optional)
+
+If you have your own Plex server, the app can pick up your live TV login and TMDB key from it, so you don't type them on a TV:
+
+1. Make a Plex library named **App Configurations** with any one short video in it.
+2. Edit that video in Plex and put your details in its **Summary**:
+
+   ```
+   Server: http://example.com:8080
+   Username: yourname
+   Password: yourpassword
+   TMDB API key: yourkey
+   ```
+
+Every device signed in to that server adds them by itself. **Anyone you share that library with can read the login and will get your live TV too**, so share it with care.
+
 ## Updating
 
 - **Android TV / Fire TV**: the app offers updates itself when a new version is out. You can also enter the same Downloader address again and install; your sign-ins and settings are kept.

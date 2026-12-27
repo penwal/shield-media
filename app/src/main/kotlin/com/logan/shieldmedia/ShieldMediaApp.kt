@@ -35,6 +35,7 @@ class AppContainer(app: Application) {
     val plexSession = PlexSession(app, okHttp)
     val plexLibrary = PlexLibrary(plexSession)
     val iptv = IptvRepository(app, okHttp).also { it.art.lookup = plexLibrary::backdropFor }
+    val setup = com.logan.shieldmedia.setup.AppSetup(plexSession, plexLibrary, iptv, log = { android.util.Log.i("Setup", it) })
     val iptvVod = IptvVodRepository(app, iptv)
     val footballVision = FootballVision(
         okHttp,
@@ -60,6 +61,8 @@ class ShieldMediaApp : Application(), SingletonImageLoader.Factory {
         super.onCreate()
         container = AppContainer(this)
         appScope.launch { container.plexSession.start() }
+        // Live TV and the TMDB key, from the "App Configurations" library in Plex.
+        appScope.launch(Dispatchers.Default) { container.setup.run() }
         // What commercial hiding (removed after 1.5.18) left behind.
         appScope.launch(Dispatchers.IO) { listOf("commercials.bin", "commercials-recent.bin").forEach { filesDir.resolve(it).delete() } }
         // IPTV channels and guide refresh from MainActivity.onStart.

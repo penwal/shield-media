@@ -110,6 +110,16 @@ class IptvRepository(
         }
     }
 
+    /** Checks the new password works, then reloads the channels, whose addresses contain it. Favorites stay. */
+    suspend fun changePassword(playlist: Playlist, password: String): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            XtreamClient(http, playlist.copy(password = password)).authenticate()
+            store.setPassword(playlist.id, password)
+            load()
+            sync(playlist.id, force = true).getOrThrow()
+        }
+    }
+
     suspend fun deletePlaylist(id: Long) = withContext(Dispatchers.IO) {
         store.deletePlaylist(id)
         load()

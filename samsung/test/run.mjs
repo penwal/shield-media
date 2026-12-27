@@ -133,7 +133,7 @@ const signedIn = { authToken: 'fake-token', accountToken: 'fake-token' };
 const withTv = (u) => ({ ...signedIn, sources: [{ id: 1, name: 'Test panel', type: 'xtream', url: u, username: 'a', password: 'fake', count: 0, lastSync: 0, formats: ['m3u8', 'ts'], timezone: 'America/Los_Angeles' }], source: 1 });
 const api = { part, ok, signedIn, withTv };
 
-for (const f of ['plex', 'live', 'shell', 'avplay']) {
+for (const f of ['setup', 'plex', 'live', 'shell', 'avplay']) {
   if (existsSync(join(import.meta.dirname, `${f}.test.mjs`))) await (await import(`./${f}.test.mjs`)).default(api);
 }
 await browser.close();

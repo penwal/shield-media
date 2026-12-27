@@ -28,6 +28,7 @@ class AppContainer {
         threads = 2,
         log = { com.logan.shieldmedia.platform.Log.w("Football", it) },
     )
+    val setup = com.logan.shieldmedia.setup.AppSetup(plexSession, plexLibrary, iptv, log = { com.logan.shieldmedia.platform.Log.i("Setup", it) })
     val iptvVod = IptvVodRepository(iptv)
     val together = WatchTogether(plexSession, plexLibrary, APP_VERSION)
     val updater = com.logan.shieldmedia.update.AppUpdater(okHttp)

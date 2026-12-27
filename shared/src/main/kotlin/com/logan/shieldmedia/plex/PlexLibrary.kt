@@ -39,17 +39,31 @@ class PlexLibrary(private val session: PlexSession) {
 
     /** Home screen rows: Continue Watching, Recently Added per library, etc. */
     suspend fun homeHubs(server: ActiveServer): List<PlexHub> =
-        server.container("/hubs", "count" to 20).hubs.filter { it.items.isNotEmpty() }
+        server.container("/hubs", "count" to 20).hubs.map { it.withoutSetup() }.filter { it.items.isNotEmpty() }
 
     suspend fun continueWatching(server: ActiveServer): PlexHub? =
-        runCatching { server.container("/hubs/continueWatching", "count" to 20).hubs.firstOrNull() }.getOrNull()
+        runCatching { server.container("/hubs/continueWatching", "count" to 20).hubs.firstOrNull()?.withoutSetup() }.getOrNull()
 
     /** Every row Plex can offer for one library (recently added, recently released, seasonal...). */
     suspend fun sectionHubs(server: ActiveServer, sectionKey: String): List<PlexHub> =
         server.container("/hubs/sections/$sectionKey", "count" to 20).hubs
 
+    /** The server's libraries, without the one that only holds this app's setup. */
     suspend fun sections(server: ActiveServer): List<LibrarySection> =
-        server.container("/library/sections").directories
+        server.container("/library/sections").directories.filterNot { isSetupLibrary(it.title) }
+
+    /** "App Configurations": a library whose video has live TV and TMDB details in its description (AppSetup). */
+    private fun isSetupLibrary(title: String?) = title != null && Regex("app\\s*config(uration)?s?", RegexOption.IGNORE_CASE).matches(title.trim())
+
+    private fun PlexHub.withoutSetup() = copy(items = items.filterNot { isSetupLibrary(it.librarySectionTitle) })
+
+    /** The descriptions in the setup library; null when this account can't see one. */
+    internal suspend fun setupTexts(server: ActiveServer): List<String>? {
+        val sections = server.container("/library/sections").directories.filter { isSetupLibrary(it.title) }
+        if (sections.isEmpty()) return null
+        return sections.flatMap { sectionItems(server, it.key, 0, 20).metadata }
+            .mapNotNull { item -> listOfNotNull(item.summary, item.tagline).joinToString("\n").takeIf { it.isNotBlank() } }
+    }
 
     /**
      * One page of a library. [sort] is a Plex sort key such as "addedAt:desc"; [genreKey] comes
@@ -511,7 +525,7 @@ class PlexLibrary(private val session: PlexSession) {
         server.container("/library/metadata/$ratingKey/children", "includeImages" to 1).metadata
 
     suspend fun search(server: ActiveServer, query: String): List<PlexHub> =
-        server.container("/hubs/search", "query" to query, "limit" to 20).hubs.filter { it.items.isNotEmpty() }
+        server.container("/hubs/search", "query" to query, "limit" to 20).hubs.map { it.withoutSetup() }.filter { it.items.isNotEmpty() }
 
     /** Server-side resized artwork, so a 4K poster never gets decoded just to fill a 136dp card. */
     fun imageUrl(server: ActiveServer, path: String?, width: Int, height: Int): String? {

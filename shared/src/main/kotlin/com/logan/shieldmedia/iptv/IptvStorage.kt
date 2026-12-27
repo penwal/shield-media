@@ -9,6 +9,7 @@ interface IptvStore {
     fun playlists(): List<Playlist>
     fun insertPlaylist(p: Playlist): Long
     fun deletePlaylist(id: Long)
+    fun setPassword(id: Long, password: String)
     fun markSynced(id: Long, epg: Boolean)
 
     fun replaceChannels(playlistId: Long, channels: List<ParsedChannel>)

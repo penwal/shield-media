@@ -118,6 +118,10 @@ internal class WindowsIptvStore(file: File = File(AppDirs.data, "iptv.db")) : Ip
         exec("DELETE FROM playlists WHERE id = ?", id)
     }
 
+    override fun setPassword(id: Long, password: String): Unit = write {
+        exec("UPDATE playlists SET password = ? WHERE id = ?", password, id)
+    }
+
     override fun markSynced(id: Long, epg: Boolean): Unit = write {
         exec("UPDATE playlists SET ${if (epg) "last_epg_sync" else "last_sync"} = ? WHERE id = ?", System.currentTimeMillis(), id)
     }

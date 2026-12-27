@@ -192,7 +192,8 @@ export function mock({ app, pages, video }) {
       state.scans.push(scan[1]);
       return box({});
     }
-    if (path === '/library/sections') return box({ Directory: [{ key: '1', type: 'movie', title: 'Movies' }, { key: '2', type: 'movie', title: 'Blu-Ray Remux' }, { key: '3', type: 'show', title: 'TV Shows' }] });
+    if (path === '/library/sections') return box({ Directory: [{ key: '1', type: 'movie', title: 'Movies' }, { key: '2', type: 'movie', title: 'Blu-Ray Remux' }, { key: '3', type: 'show', title: 'TV Shows' }, ...(state.setup ? [{ key: '9', type: 'movie', title: 'App Configurations' }] : [])] });
+    if (path === '/library/sections/9/all') return box({ Metadata: [{ ratingKey: '90', type: 'movie', title: 'My setup', summary: state.setup.replace('SERVER', self) }] });
     if (path === '/hubs/continueWatching') return box({ Hub: [{ title: 'Continue Watching', Metadata: [library[1][2], kids.get('5001')[2], library[2][1]] }] });
     let m = /^\/hubs\/sections\/(\d)$/.exec(path);
     if (m) {
@@ -241,6 +242,7 @@ export function mock({ app, pages, video }) {
     }
     // The free guide pictures come from (titles written its own way), and TMDB's search.
     if (path === '/art.xml.gz') return send(gzipSync(`<tv>${PROGRAMS.slice(0, 7).map((t) => `<programme channel="x"><title lang="en">Live: ${t}</title><category lang="en">${/Champ|Prix/.test(t) ? 'Sports' : /Desk|Weather/.test(t) ? 'News' : 'Series'}</category><icon src="${self}/art/wide/${encodeURIComponent(t)}?w=960&amp;h=540" /></programme>`).join('')}${['Other.Films.us', 'Cinema.Nine.1.us'].map((c) => `<programme channel="${c}"><title>Quiet Water</title><category>Movie</category><icon src="${self}/art/wide/${c}" /></programme>`).join('')}</tv>`), 'application/gzip');
+    if (path === '/3/configuration') return q.get('api_key') === 'ab'.repeat(16) ? send({}) : send({}, undefined, 401);
     if (path === '/3/search/multi') return send({ results: [{ backdrop_path: null }, { backdrop_path: `/${q.get('query')}` }] });
     if (path === '/list.m3u') return send(`#EXTM3U url-tvg="${self}/guide.xml"\n${CHANNELS.slice(0, 40).map((c, i) => `#EXTINF:-1 tvg-id="${i % 2 ? `ch${i}` : ''}" tvg-logo="${self}/art/logo/${i}" group-title="${GROUPS[i % 5]}",${c.name}\n${self}/live/a/b/${c.stream_id}.ts`).join('\n')}\n`, 'text/plain');
     if (path === '/guide.xml') {

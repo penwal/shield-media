@@ -83,6 +83,8 @@ class PlexSession(
         val ServerOwned = booleanPreferencesKey("server_owned")
         /** The user's own TMDB key (Settings), for New & Coming Soon's streaming and Blu-ray dates. Kept on sign-out. */
         val TmdbKey = stringPreferencesKey("tmdb_key")
+        /** Which details from the setup library were already used here (AppSetup), as hashes. */
+        val SetupDone = androidx.datastore.preferences.core.stringSetPreferencesKey("setup_done")
     }
 
     /** Each profile's "Not interested" movies (Plex guids), kept on this device; for For You. */
@@ -102,6 +104,12 @@ class PlexSession(
 
     suspend fun setTmdbKey(key: String) {
         store.edit { if (key.isBlank()) it.remove(Keys.TmdbKey) else it[Keys.TmdbKey] = key.trim() }
+    }
+
+    internal suspend fun setupDone(): Set<String> = store.data.first()[Keys.SetupDone].orEmpty()
+
+    internal suspend fun addSetupDone(mark: String) {
+        store.edit { it[Keys.SetupDone] = it[Keys.SetupDone].orEmpty() + mark }
     }
 
     suspend fun start() {
@@ -295,6 +303,7 @@ class PlexSession(
                 Keys.ServerId, Keys.ServerName, Keys.ServerUri, Keys.ServerToken,
             ).forEach { prefs.remove(it) }
             prefs.remove(Keys.ServerOwned)
+            prefs.remove(Keys.SetupDone)
         }
         _state.value = PlexState.SignedOut
     }
