@@ -36,6 +36,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import com.logan.shieldmedia.designsystem.PrimaryButton
@@ -50,6 +51,8 @@ private sealed interface Phase {
     data object Offer : Phase
     data class Downloading(val progress: Float) : Phase
     data class Ready(val file: File) : Phase
+    /** Downloaded, but Android doesn't let this app install yet. */
+    data class NeedsPermission(val file: File) : Phase
     data object Failed : Phase
 }
 
@@ -70,8 +73,12 @@ fun UpdatePrompt(updater: AppUpdater, release: AppRelease, onDismiss: () -> Unit
         job = scope.launch {
             phase = try {
                 val file = updater.download(release) { p -> phase = Phase.Downloading(p) }
-                runCatching { updater.install(file) }
-                Phase.Ready(file)
+                if (updater.mayInstall) {
+                    runCatching { updater.install(file) }
+                    Phase.Ready(file)
+                } else {
+                    Phase.NeedsPermission(file)
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -83,6 +90,18 @@ fun UpdatePrompt(updater: AppUpdater, release: AppRelease, onDismiss: () -> Unit
     fun dismiss() {
         job?.cancel()
         onDismiss()
+    }
+
+    // Back from Android's setting with it turned on: straight on to the install, also when Android
+    // closed the app for it (then the download is still there).
+    LaunchedEffect(Unit) { if (updater.takeResume()) start() }
+    LifecycleResumeEffect(phase) {
+        val p = phase
+        if (p is Phase.NeedsPermission && updater.takeResume()) {
+            runCatching { updater.install(p.file) }
+            phase = Phase.Ready(p.file)
+        }
+        onPauseOrDispose { }
     }
 
     // Each step puts focus on its main button, so OK always does the obvious thing.
@@ -156,6 +175,28 @@ fun UpdatePrompt(updater: AppUpdater, release: AppRelease, onDismiss: () -> Unit
                         PrimaryButton(
                             "Install",
                             onClick = { runCatching { updater.install(p.file) } },
+                            modifier = Modifier.focusRequester(primary),
+                        )
+                        SecondaryButton("Not now", onClick = ::dismiss)
+                    }
+                }
+                is Phase.NeedsPermission -> {
+                    Text(
+                        "One step, just this once: turn on Plex Reforged on the next screen. Android then closes the app: open it again and the update carries on.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = ShieldColors.OnSurfaceMuted,
+                    )
+                    Spacer(Modifier.height(20.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        PrimaryButton(
+                            "Continue",
+                            onClick = {
+                                if (!updater.askToInstall()) {
+                                    // No such page here: Android's installer explains it itself.
+                                    runCatching { updater.install(p.file) }
+                                    phase = Phase.Ready(p.file)
+                                }
+                            },
                             modifier = Modifier.focusRequester(primary),
                         )
                         SecondaryButton("Not now", onClick = ::dismiss)

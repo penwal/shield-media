@@ -2,6 +2,9 @@ package com.logan.shieldmedia.update
 
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ApplicationInfo
+import android.net.Uri
+import android.provider.Settings
 import androidx.core.content.FileProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
@@ -30,6 +33,8 @@ class AppUpdater(private val context: Context, private val okHttp: OkHttpClient)
     val installedVersion: String =
         runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull() ?: "0"
 
+    private val updates = File(context.cacheDir, "updates")
+
     /** The latest release if it's newer than this install, else null (also when offline). */
     suspend fun check(): AppRelease? = withContext(Dispatchers.IO) {
         runCatching {
@@ -56,8 +61,11 @@ class AppUpdater(private val context: Context, private val okHttp: OkHttpClient)
 
     /** Downloads the release's APK, reporting progress from 0 to 1. */
     suspend fun download(release: AppRelease, onProgress: (Float) -> Unit): File = withContext(Dispatchers.IO) {
-        val dir = File(context.cacheDir, "updates").apply { deleteRecursively(); mkdirs() }
-        val file = File(dir, APK_NAME)
+        val file = File(updates, "${release.version}.apk")
+        // Downloaded already, before Android closed the app (askToInstall).
+        if (file.isFile && file.length() == release.size) return@withContext file
+        updates.deleteRecursively()
+        updates.mkdirs()
         okHttp.newCall(Request.Builder().url(release.apkUrl).build()).execute().use { r ->
             if (!r.isSuccessful) throw IOException("HTTP ${r.code}")
             val total = r.body.contentLength().takeIf { it > 0 } ?: release.size
@@ -86,12 +94,41 @@ class AppUpdater(private val context: Context, private val okHttp: OkHttpClient)
         file
     }
 
-    /** Opens Android's installer for the downloaded APK. */
+    /** Whether Android lets this app install updates; the viewer turns that on once ([askToInstall]). */
+    val mayInstall: Boolean get() = context.packageManager.canRequestPackageInstalls()
+
+    /** Set while the viewer is off turning on [mayInstall]. */
+    private val resume = File(updates, "resume")
+
+    /** Whether the app was closed on the way to an install that can go ahead now. Says so once. */
+    fun takeResume(): Boolean = mayInstall && resume.delete()
+
+    /**
+     * Opens the Android setting that lets this app install updates; false if this TV hasn't got
+     * that page. Android 11 and later close the app when it's turned on: [takeResume] carries on
+     * when it's next opened.
+     */
+    fun askToInstall(): Boolean = runCatching {
+        resume.createNewFile()
+        context.startActivity(
+            Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        )
+    }.isSuccess
+
+    /**
+     * Opens Android's installer for the downloaded APK: the system's own, by name. Other apps
+     * (Downloader, file managers) can also offer to open APKs, and one of them would get it.
+     */
     fun install(file: File) {
         val uri = FileProvider.getUriForFile(context, "${context.packageName}.updates", file)
         val intent = Intent(Intent.ACTION_VIEW)
             .setDataAndType(uri, "application/vnd.android.package-archive")
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+        // Seeing which apps those are needs the <queries> entry in the manifest.
+        context.packageManager.queryIntentActivities(intent, 0)
+            .map { it.activityInfo }
+            .firstOrNull { it.applicationInfo.flags and ApplicationInfo.FLAG_SYSTEM != 0 }
+            ?.let { intent.setClassName(it.packageName, it.name) }
         context.startActivity(intent)
     }
 }
