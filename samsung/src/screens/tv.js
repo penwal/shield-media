@@ -3,15 +3,15 @@
 import { ALL, guide, iptv } from '../iptv/repository.js';
 import { live } from '../iptv/live.js';
 import { PlayerPage } from '../player/screen.js';
-import { clear, h, icon, img } from '../ui/dom.js';
+import { clear, h, icon } from '../ui/dom.js';
 import { focus, vscroll } from '../ui/focus.js';
 import { Page, nav } from '../ui/nav.js';
-import { chip, dp, listItem, message, panel, pinPad, textBox } from '../ui/parts.js';
+import { chip, dp, listItem, logoImg, message, panel, pinPad, textBox } from '../ui/parts.js';
 import { LivePage } from './live.js';
 
 const DAY = 86400000;
 export const time = (t) => new Date(t).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
-export const logo = (c, cls = 'lg') => h(`div.${cls}`, null, c.logo && img(c.logo));
+export const logo = (c, cls = 'lg') => h(`div.${cls}`, null, logoImg(c.logo));
 export const airing = (p, now = Date.now()) => !!p && now >= p.start && now < p.stop;
 
 /** The tabs' screens, set by the files they're in: name -> () => page. */

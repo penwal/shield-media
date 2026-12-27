@@ -26,6 +26,7 @@ import coil3.disk.directory
 import coil3.memory.MemoryCache
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import coil3.request.crossfade
+import com.logan.shieldmedia.designsystem.CleanLogos
 import com.logan.shieldmedia.designsystem.BackDispatcher
 import com.logan.shieldmedia.designsystem.LocalBackDispatcher
 import com.logan.shieldmedia.designsystem.LocalWindowControls
@@ -66,7 +67,7 @@ fun main() {
 
     SingletonImageLoader.setSafe { context ->
         ImageLoader.Builder(context)
-            .components { add(OkHttpNetworkFetcherFactory(callFactory = { container.okHttp })) }
+            .components { add(CleanLogos()); add(OkHttpNetworkFetcherFactory(callFactory = { container.okHttp })) }
             .memoryCache { MemoryCache.Builder().maxSizePercent(context, 0.25).build() }
             .diskCache {
                 DiskCache.Builder()

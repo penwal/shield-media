@@ -74,6 +74,7 @@ import com.logan.shieldmedia.designsystem.Motion
 import com.logan.shieldmedia.designsystem.PivotScroll
 import com.logan.shieldmedia.designsystem.PrimaryButton
 import com.logan.shieldmedia.designsystem.ShieldColors
+import com.logan.shieldmedia.designsystem.channelLogo
 import com.logan.shieldmedia.designsystem.SkeletonRow
 import com.logan.shieldmedia.designsystem.Spacing
 import com.logan.shieldmedia.designsystem.WideCard
@@ -395,7 +396,7 @@ private fun HeroPicture(card: LiveCard, modifier: Modifier) {
                 if (picture != null) {
                     AsyncImage(picture, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                 } else {
-                    AsyncImage(logo, contentDescription = null, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize(0.32f))
+                    AsyncImage(channelLogo(logo), contentDescription = null, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize(0.32f))
                 }
             }
         }

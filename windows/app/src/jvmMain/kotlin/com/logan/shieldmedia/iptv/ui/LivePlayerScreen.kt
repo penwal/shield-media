@@ -77,6 +77,7 @@ import coil3.compose.AsyncImage
 import com.logan.shieldmedia.designsystem.BackHandler
 import com.logan.shieldmedia.designsystem.LocalWindowControls
 import com.logan.shieldmedia.designsystem.ShieldColors
+import com.logan.shieldmedia.designsystem.channelLogo
 import com.logan.shieldmedia.designsystem.ShieldIcon
 import com.logan.shieldmedia.designsystem.ShieldIcons
 import com.logan.shieldmedia.designsystem.ShieldListItem
@@ -498,7 +499,7 @@ fun LivePlayerScreen(
             }
             if ((buffering || !loaded) && failed == null && current != null) {
                 Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
-                    AsyncImage(current.logo, contentDescription = null, contentScale = ContentScale.Fit, modifier = Modifier.size(160.dp, 90.dp))
+                    AsyncImage(channelLogo(current.logo), contentDescription = null, contentScale = ContentScale.Fit, modifier = Modifier.size(160.dp, 90.dp))
                     Spinner(Modifier.padding(top = 20.dp))
                 }
             }
@@ -686,7 +687,7 @@ private fun InfoBanner(channel: Channel, onNow: Program?, upNext: Program?, now:
             Modifier.size(width = 150.dp, height = 84.dp).background(ShieldColors.Surface.copy(alpha = 0.8f), RoundedCornerShape(10.dp)).padding(10.dp),
             contentAlignment = Alignment.Center,
         ) {
-            AsyncImage(channel.logo, contentDescription = null, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
+            AsyncImage(channelLogo(channel.logo), contentDescription = null, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
         }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -749,8 +750,8 @@ private fun MiniGuide(
                     onClick = { onPick(i) },
                     leadingContent = {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Text("${ch.number}", style = MaterialTheme.typography.labelLarge, modifier = Modifier.width(34.dp))
-                            AsyncImage(ch.logo, contentDescription = null, contentScale = ContentScale.Fit, modifier = Modifier.size(48.dp, 30.dp))
+                            Text("${ch.number}", style = MaterialTheme.typography.labelLarge, maxLines = 1, softWrap = false, modifier = Modifier.width(38.dp))
+                            AsyncImage(channelLogo(ch.logo), contentDescription = null, contentScale = ContentScale.Fit, modifier = Modifier.size(48.dp, 30.dp))
                         }
                     },
                     headlineContent = { Text(ch.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },

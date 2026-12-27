@@ -1,4 +1,5 @@
 // The pieces screens are built from; the Kotlin app's Components.kt, ListAndChips.kt and panels.
+import { LOGO_SIZE, cleanLogo, isNoPicture } from '../iptv/cleanlogo.js';
 import { add, clear, h, icon, img, sleep } from './dom.js';
 import { focus, hscroll, vscroll } from './focus.js';
 
@@ -102,6 +103,52 @@ export function backdrop() {
   return el;
 }
 
+/** Logo address -> the address of its cleaned copy (or its own, if it's fine as it is); null for a "no picture" picture. */
+const cleaned = new Map();
+const KEEP = 500;
+let cleaning = Promise.resolve();
+function clean(url) {
+  if (!cleaned.has(url)) {
+    // Read as a file: a page can't look into another site's picture. One at a time, to keep the remote quick.
+    const bitmap = fetch(url).then((r) => r.blob()).then((b) => createImageBitmap(b));
+    const done = Promise.all([bitmap, cleaning]).then(async ([pic]) => {
+      const scale = Math.min(1, LOGO_SIZE / Math.max(pic.width, pic.height));
+      const c = document.createElement('canvas');
+      c.width = Math.max(1, Math.round(pic.width * scale));
+      c.height = Math.max(1, Math.round(pic.height * scale));
+      const g = c.getContext('2d');
+      g.imageSmoothingQuality = 'high';
+      g.drawImage(pic, 0, 0, c.width, c.height);
+      const { data } = g.getImageData(0, 0, c.width, c.height);
+      if (isNoPicture(data, c.width, c.height)) return null;
+      const out = cleanLogo(data, c.width, c.height);
+      if (!out) return url;
+      c.width = out.w;
+      c.height = out.h;
+      g.putImageData(new ImageData(out.px, out.w, out.h), 0, 0);
+      return URL.createObjectURL(await new Promise((r) => { c.toBlob(r); }));
+    }).catch(() => url);
+    cleaning = done;
+    cleaned.set(url, done);
+    if (cleaned.size > KEEP) {
+      const [oldest, was] = cleaned.entries().next().value;
+      cleaned.delete(oldest);
+      was.then((u) => u && u !== oldest && URL.revokeObjectURL(u));
+    }
+  }
+  return cleaned.get(url);
+}
+
+/** A channel's logo, without the white box many come in. Goes away if there's none to show. */
+export function logoImg(url) {
+  if (!url) return null;
+  const el = h('img', { alt: '' });
+  el.onload = () => el.classList.add('on');
+  el.onerror = () => el.remove();
+  clean(url).then((u) => { if (u) el.src = u; else el.onerror(); });
+  return el;
+}
+
 /** Logo address -> whether it's too dark to see on the app's background. */
 const darkLogos = new Map();
 function isDark(url) {
@@ -129,9 +176,9 @@ function isDark(url) {
 
 /** A channel's small logo, then its name. No gap is left when there's no logo to show. */
 export function logoLine(words, url) {
-  const pic = img(url);
+  const pic = logoImg(url);
   if (pic) {
-    pic.addEventListener('load', async () => pic.classList.toggle('dark', await isDark(url)));
+    pic.addEventListener('load', async () => pic.classList.toggle('dark', await isDark(pic.src)));
   }
   return h('div.logoline.body-s.muted', null, pic, h('span.one', null, words));
 }

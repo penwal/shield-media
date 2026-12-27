@@ -77,6 +77,7 @@ import com.logan.shieldmedia.designsystem.Motion
 import com.logan.shieldmedia.designsystem.PinPad
 import com.logan.shieldmedia.designsystem.PrimaryButton
 import com.logan.shieldmedia.designsystem.ShieldColors
+import com.logan.shieldmedia.designsystem.channelLogo
 import com.logan.shieldmedia.designsystem.ShieldIcon
 import com.logan.shieldmedia.designsystem.ShieldIcons
 import com.logan.shieldmedia.designsystem.SkeletonRow
@@ -91,7 +92,7 @@ import kotlinx.coroutines.delay
 import java.util.Date
 
 private val RowHeight = 60.dp
-private val ChannelColumn = 184.dp
+private val ChannelColumn = 192.dp
 private val GuideStart = 28.dp
 private val PanelWidth = 360.dp
 
@@ -562,7 +563,7 @@ private fun GuidePanel(vm: GuideViewModel, repo: IptvRepository, now: Long, grid
                 AsyncImage(picture, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(8.dp)))
             } else if (!live && channel != null) {
                 AsyncImage(
-                    model = channel.logo,
+                    model = channelLogo(channel.logo),
                     contentDescription = null,
                     contentScale = ContentScale.Fit,
                     modifier = Modifier.size(width = 150.dp, height = 84.dp),
@@ -688,11 +689,13 @@ private fun GuideRow(vm: GuideViewModel, channel: Channel, rowFocused: Boolean, 
                 channel.number.toString(),
                 style = MaterialTheme.typography.labelMedium,
                 color = ShieldColors.OnSurfaceFaint,
-                modifier = Modifier.width(26.dp),
+                maxLines = 1,
+                softWrap = false,
+                modifier = Modifier.width(34.dp),
             )
             Box(Modifier.size(width = 46.dp, height = 32.dp), contentAlignment = Alignment.Center) {
                 AsyncImage(
-                    model = channel.logo,
+                    model = channelLogo(channel.logo),
                     contentDescription = null,
                     contentScale = ContentScale.Fit,
                     modifier = Modifier.fillMaxSize(),

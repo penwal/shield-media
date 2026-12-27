@@ -28,6 +28,7 @@ import coil3.compose.AsyncImage
 import com.logan.shieldmedia.designsystem.MessageState
 import com.logan.shieldmedia.designsystem.SearchField
 import com.logan.shieldmedia.designsystem.ShieldColors
+import com.logan.shieldmedia.designsystem.channelLogo
 import com.logan.shieldmedia.designsystem.ShieldIcon
 import com.logan.shieldmedia.designsystem.ShieldIcons
 import com.logan.shieldmedia.designsystem.ShieldListItem
@@ -127,7 +128,7 @@ internal fun LiveSearch(
 @Composable
 private fun ChannelLogo(channel: Channel) {
     Box(Modifier.size(width = 52.dp, height = 34.dp), contentAlignment = Alignment.Center) {
-        AsyncImage(model = channel.logo, contentDescription = null, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
+        AsyncImage(model = channelLogo(channel.logo), contentDescription = null, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
     }
 }
 

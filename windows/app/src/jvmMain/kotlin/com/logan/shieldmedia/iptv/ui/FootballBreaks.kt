@@ -1,6 +1,5 @@
 package com.logan.shieldmedia.iptv.ui
 
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -49,6 +48,7 @@ import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import com.logan.shieldmedia.designsystem.ShieldColors
+import com.logan.shieldmedia.designsystem.channelLogo
 import com.logan.shieldmedia.iptv.Channel
 import com.logan.shieldmedia.iptv.football.FootballDetector
 import com.logan.shieldmedia.iptv.football.FootballStatus
@@ -126,13 +126,20 @@ internal fun CommercialCover(
             // keeps playing small: the player shrinks the video into exactly this spot.
             val hole = previewRect(size.width, size.height)
             val corner = CornerRadius(PreviewCorner.toPx())
+            val around = Path().apply {
+                fillType = PathFillType.EvenOdd
+                addRect(Rect(Offset.Zero, size))
+                addRoundRect(RoundRect(hole, corner))
+            }
+            drawPath(around, ShieldColors.Background)
+            // A soft glow in the middle, which mustn't run over the picture either.
             drawPath(
-                Path().apply {
-                    fillType = PathFillType.EvenOdd
-                    addRect(Rect(Offset.Zero, size))
-                    addRoundRect(RoundRect(hole, corner))
-                },
-                ShieldColors.Background,
+                around,
+                Brush.radialGradient(
+                    listOf(ShieldColors.Accent.copy(alpha = 0.07f), Color.Transparent),
+                    center = Offset(size.width / 2, size.height * 0.42f),
+                    radius = size.width * 0.45f,
+                ),
             )
             drawRoundRect(
                 Color.White.copy(alpha = 0.22f),
@@ -144,15 +151,6 @@ internal fun CommercialCover(
         },
         contentAlignment = Alignment.Center,
     ) {
-        Canvas(Modifier.fillMaxSize()) {
-            drawRect(
-                Brush.radialGradient(
-                    listOf(ShieldColors.Accent.copy(alpha = 0.07f), Color.Transparent),
-                    center = Offset(size.width / 2, size.height * 0.42f),
-                    radius = size.width * 0.45f,
-                ),
-            )
-        }
         Row(
             Modifier
                 .align(Alignment.BottomEnd)
@@ -172,7 +170,7 @@ internal fun CommercialCover(
         }
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Box(Modifier.size(width = 180.dp, height = 90.dp), contentAlignment = Alignment.Center) {
-                AsyncImage(channel.logo, contentDescription = channel.name, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
+                AsyncImage(channelLogo(channel.logo), contentDescription = channel.name, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
             }
             Spacer(Modifier.height(36.dp))
             Text(

@@ -5,7 +5,7 @@ import { live } from '../iptv/live.js';
 import { clamp, clear, h, icon, img } from '../ui/dom.js';
 import { focus } from '../ui/focus.js';
 import { nav } from '../ui/nav.js';
-import { button, dp, message, panel, skeleton } from '../ui/parts.js';
+import { button, dp, logoImg, message, panel, skeleton } from '../ui/parts.js';
 import { AddSourcePage } from './sources.js';
 import { TABS, TvPage, airing, logo, time } from './tv.js';
 
@@ -119,7 +119,7 @@ export class GuidePage extends TvPage {
     const first = clamp(this.row - 2, 0, Math.max(0, this.channels.length - Math.floor(height / rowH)));
     const last = Math.min(this.channels.length, first + Math.ceil(height / rowH) + 1);
     const on = focus.current === this.grid;
-    const strip = this.grid.clientWidth - dp(28 + 200 - 28 + 16 + 28);
+    const strip = this.grid.clientWidth - dp(28 + 208 - 28 + 16 + 28);
     const perMs = strip / WINDOW;
     const seen = new Set();
     for (let i = first; i < last; i += 1) {
@@ -187,7 +187,7 @@ export class GuidePage extends TvPage {
     if (key !== this.slotKey || !this.slot.firstChild) {
       this.slotKey = key;
       this.slot.classList.toggle('tv', live.on);
-      clear(this.slot, live.on ? (failed ? h('div.label-m.muted', null, 'Not available') : buffering && h('div.spinner')) : picture ? img(picture, 'pic') : c && c.logo && img(c.logo));
+      clear(this.slot, live.on ? (failed ? h('div.label-m.muted', null, 'Not available') : buffering && h('div.spinner')) : picture ? img(picture, 'pic') : c && logoImg(c.logo));
     }
     if (!this.active) return;
     if (!live.on) {

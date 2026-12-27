@@ -175,7 +175,7 @@ private fun BoxScope.ImageOrTitle(imageUrl: String?, title: String, logoUrl: Str
         )
     } else if (logoUrl != null) {
         AsyncImage(
-            model = logoUrl,
+            model = channelLogo(logoUrl),
             contentDescription = null,
             contentScale = ContentScale.Fit,
             onSuccess = { logoShown = true },
@@ -346,7 +346,7 @@ private fun LogoLine(text: String, logoUrl: String?) {
     Row(Modifier.padding(top = if (missing) 0.dp else 3.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
         if (!missing) {
             AsyncImage(
-                model = logoUrl,
+                model = channelLogo(logoUrl),
                 contentDescription = null,
                 contentScale = ContentScale.Fit,
                 onSuccess = { state -> dark = darkLogos.getOrPut(logoUrl.orEmpty()) { isDark(state.result.image) } },

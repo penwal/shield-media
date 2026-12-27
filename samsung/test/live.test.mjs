@@ -70,6 +70,18 @@ export default async ({ part, ok, signedIn, withTv }) => {
     await t.sees('News');
     ok('a film has the picture from its own network', await t.page.evaluate(() => [...[...document.querySelectorAll('.crow')].find((r) => r.innerText.startsWith('Movies on now')).querySelectorAll('.art img')].some((i) => i.src.endsWith('/Cinema.Nine.1.us'))));
     ok('logos beside channel names', await t.page.evaluate(() => document.querySelectorAll('.card .logoline img.on').length) > 5);
+    ok('no white box behind a logo', await t.page.evaluate(async () => {
+      const pic = [...document.querySelectorAll('.logoline img')].find((i) => i.src.startsWith('blob:'));
+      if (!pic) return false;
+      const c = document.createElement('canvas');
+      c.width = pic.naturalWidth;
+      c.height = pic.naturalHeight;
+      const g = c.getContext('2d');
+      g.drawImage(pic, 0, 0);
+      const at = (x, y) => [...g.getImageData(x, y, 1, 1).data];
+      // Cropped to the letters, which are white now; the orange stays, and between them is see-through.
+      return c.width < 110 && c.height < 70 && at(6, 30).join() === '255,255,255,255' && at(c.width - 10, 30).join() === '240,120,20,255' && at(24, 8)[3] === 0;
+    }));
     await t.shot('top');
     const first = v.src;
     await t.key('down', 'right*2');

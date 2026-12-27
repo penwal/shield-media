@@ -81,6 +81,7 @@ import com.logan.shieldmedia.designsystem.Motion
 import com.logan.shieldmedia.designsystem.PinPad
 import com.logan.shieldmedia.designsystem.PrimaryButton
 import com.logan.shieldmedia.designsystem.ShieldColors
+import com.logan.shieldmedia.designsystem.channelLogo
 import com.logan.shieldmedia.designsystem.ShieldIcon
 import com.logan.shieldmedia.designsystem.ShieldIcons
 import com.logan.shieldmedia.designsystem.SkeletonRow
@@ -94,7 +95,7 @@ import kotlinx.coroutines.delay
 import java.util.Date
 
 private val RowHeight = 60.dp
-private val ChannelColumn = 196.dp
+private val ChannelColumn = 204.dp
 private val GuideStart = 28.dp
 
 /** Plays [channel] with the guide's current filter as the zapping list. */
@@ -570,7 +571,7 @@ private fun GuidePanel(vm: GuideViewModel, repo: IptvRepository, now: Long, grid
                 AsyncImage(picture, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(8.dp)))
             } else if (!live && channel != null) {
                 AsyncImage(
-                    model = channel.logo,
+                    model = channelLogo(channel.logo),
                     contentDescription = null,
                     contentScale = ContentScale.Fit,
                     modifier = Modifier.fillMaxSize(0.42f),
@@ -748,11 +749,13 @@ private fun GuideRow(
                 channel.number.toString(),
                 style = MaterialTheme.typography.labelLarge,
                 color = ShieldColors.OnSurfaceFaint,
-                modifier = Modifier.width(30.dp),
+                maxLines = 1,
+                softWrap = false,
+                modifier = Modifier.width(38.dp),
             )
             Box(Modifier.size(width = 52.dp, height = 34.dp), contentAlignment = Alignment.Center) {
                 AsyncImage(
-                    model = channel.logo,
+                    model = channelLogo(channel.logo),
                     contentDescription = null,
                     contentScale = ContentScale.Fit,
                     modifier = Modifier.fillMaxSize(),

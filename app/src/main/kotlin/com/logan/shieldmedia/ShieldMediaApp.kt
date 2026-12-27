@@ -9,6 +9,7 @@ import coil3.disk.directory
 import coil3.memory.MemoryCache
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import coil3.request.crossfade
+import com.logan.shieldmedia.designsystem.CleanLogos
 import com.logan.shieldmedia.iptv.IptvRepository
 import com.logan.shieldmedia.iptv.IptvVodRepository
 import com.logan.shieldmedia.iptv.football.FootballVision
@@ -66,7 +67,7 @@ class ShieldMediaApp : Application(), SingletonImageLoader.Factory {
 
     override fun newImageLoader(context: PlatformContext): ImageLoader =
         ImageLoader.Builder(context)
-            .components { add(OkHttpNetworkFetcherFactory(callFactory = { container.okHttp })) }
+            .components { add(CleanLogos()); add(OkHttpNetworkFetcherFactory(callFactory = { container.okHttp })) }
             .memoryCache { MemoryCache.Builder().maxSizePercent(context, 0.25).build() }
             .diskCache {
                 DiskCache.Builder()

@@ -3,7 +3,7 @@
 import { createReadStream, readFileSync, statSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { extname, join } from 'node:path';
-import { gzipSync } from 'node:zlib';
+import { crc32, deflateSync, gzipSync } from 'node:zlib';
 
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.woff2': 'font/woff2', '.png': 'image/png', '.mp4': 'video/mp4', '.webm': 'video/webm' };
 const day = (n) => new Date(Date.now() + n * 86400000).toISOString().slice(0, 10);
@@ -13,6 +13,34 @@ const MOVIES = ['The Long Meridian', 'Paper Lanterns', 'Night Ferry', 'Saltwater
   'The Cartographer', 'Red Mesa', 'Winterline', 'Half Past Forever', 'The Understudy', 'Small Hours', 'Iron Orchard', 'Vesper', 'Last Train to Odessa', 'The Beekeeper’s Son', 'Tidewater', 'Echo Park West', 'Monument', 'Sable'];
 const SHOWS = ['Harbor Street', 'The Archivists', 'Northbound', 'Cold Frame', 'Dead Reckoning', 'The Good Neighbors', 'Signal Hill', 'Overcast'];
 const stream = (id, streamType, codec, more = {}) => ({ id, streamType, codec, index: id, ...more });
+
+/** A logo the way many come: black letters (an "H" and an orange bar) on a solid white box, as a PNG. */
+function boxedLogo() {
+  const [w, ht] = [200, 120];
+  const rows = Buffer.alloc((w * 3 + 1) * ht, 255);
+  for (let y = 0; y < ht; y += 1) {
+    rows[y * (w * 3 + 1)] = 0;
+    for (let x = 0; x < w; x += 1) {
+      const at = y * (w * 3 + 1) + 1 + x * 3;
+      const tall = y > 30 && y < 90;
+      if (tall && ((x > 50 && x < 64) || (x > 86 && x < 100) || (x > 50 && x < 100 && y > 54 && y < 66))) rows.fill(0, at, at + 3);
+      if (tall && x > 120 && x < 150) rows.set([240, 120, 20], at);
+    }
+  }
+  const chunk = (type, data) => {
+    const body = Buffer.concat([Buffer.from(type), data]);
+    const out = Buffer.alloc(body.length + 8);
+    out.writeUInt32BE(data.length, 0);
+    body.copy(out, 4);
+    out.writeUInt32BE(crc32(body), body.length + 4);
+    return out;
+  };
+  const head = Buffer.alloc(13);
+  head.writeUInt32BE(w, 0);
+  head.writeUInt32BE(ht, 4);
+  head.set([8, 2, 0, 0, 0], 8);
+  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', head), chunk('IDAT', deflateSync(rows)), chunk('IEND', Buffer.alloc(0))]);
+}
 
 function movie(i, lib = 1) {
   const title = MOVIES[i % MOVIES.length];
@@ -72,7 +100,7 @@ for (const sh of library[3]) {
 
 const GROUPS = ['Sports', 'News', 'Movies', 'Kids', '24/7 Shows'];
 const CHANNELS = Array.from({ length: 300 }, (_, i) => ({ num: i + 1, stream_id: 100 + i, name: `${['Atlas Sports', 'Beacon News', 'Cinema Nine', 'Pocket Kids', 'Harbor Street 24/7'][i % 5]} ${Math.floor(i / 5) + 1} HD`, category_id: String((i % 5) + 1),
-  stream_icon: i % 7 === 6 ? '' : `LOGO/art/logo/${i}`, epg_channel_id: `ch${i}`, tv_archive: i % 2 ? 0 : 1, tv_archive_duration: i % 2 ? 0 : 3 }));
+  stream_icon: i % 7 === 6 ? '' : `LOGO/art/${i % 7 === 3 ? 'box' : 'logo'}/${i}`, epg_channel_id: `ch${i}`, tv_archive: i % 2 ? 0 : 1, tv_archive_duration: i % 2 ? 0 : 3 }));
 const PROGRAMS = ['Morning Desk', 'The Late Crossing', 'Championship Replay', 'Weather Watch', 'Sketch Hour', 'Field Notes', 'Grand Prix Qualifying', 'Kitchen Table'];
 function listings(i) {
   const out = [];
@@ -123,6 +151,7 @@ export function mock({ app, pages, video }) {
     if (path.startsWith('/pages/')) return file(join(pages, path.slice(7)));
 
     // Pictures.
+    if (path.startsWith('/art/box/')) return send(boxedLogo(), 'image/png');
     if (path === '/photo/:/transcode' || path.startsWith('/art/')) {
       const [, , kind, name = ''] = (path.startsWith('/art/') ? path : decodeURIComponent(q.get('url'))).split('/');
       const label = decodeURIComponent(name);

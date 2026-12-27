@@ -3,10 +3,10 @@ import { guide, iptv } from '../iptv/repository.js';
 import { live } from '../iptv/live.js';
 import { player } from '../player/engine.js';
 import { settings } from '../store.js';
-import { clamp, clear, h, icon, img } from '../ui/dom.js';
+import { clamp, clear, h, icon } from '../ui/dom.js';
 import { focus } from '../ui/focus.js';
 import { Page } from '../ui/nav.js';
-import { dp, panel } from '../ui/parts.js';
+import { dp, logoImg, panel } from '../ui/parts.js';
 
 const BANNER_MS = 4000;
 const NUMBER_MS = 1500;
@@ -54,7 +54,7 @@ export class LivePage extends Page {
     const { buffering, failed } = live.state.value;
     const c = live.channel.value;
     clear(this.mid.firstChild, failed ? h('div.title-m.muted', { style: 'background:var(--surface);border-radius:.75rem;padding:1.5rem' }, "This channel isn't available right now.")
-      : buffering && c && [c.logo && h('div.chlogo', null, img(c.logo)), h('div.spinner')]);
+      : buffering && c && [c.logo && h('div.chlogo', null, logoImg(c.logo)), h('div.spinner')]);
   }
 
   // ---- what's on ----
@@ -77,7 +77,7 @@ export class LivePage extends Page {
     const on = guide.at(c, now);
     const next = list.find((p) => p.start >= (on ? on.stop : now));
     const had = !!this.bannerBox.firstChild;
-    clear(this.bannerBox, h('div.banner', { style: had ? 'animation:none' : null }, h('div.pic', null, c.logo && img(c.logo)),
+    clear(this.bannerBox, h('div.banner', { style: had ? 'animation:none' : null }, h('div.pic', null, logoImg(c.logo)),
       h('div.grow.col', { style: 'gap:.375rem' },
         h('div.row', { style: 'gap:.75rem' }, h('div.title-l.accent', null, c.number), h('div.title-l.one', null, c.name), iptv.favorites.has(c.key) && h('div.accent', null, icon('heart'))),
         on && on.title ? [h('div.headline-s.one', null, on.title),
@@ -114,7 +114,7 @@ export class LivePage extends Page {
         let r = rows.get(i);
         if (!r) {
           r = { on: h('div.sup.body-s.one') };
-          r.el = h('div.li', { class: i === current ? 'sel' : '', style: `top:${i * rowH}px` }, h('div.num.label-l', null, c.number), h('div.lg', null, c.logo && img(c.logo)),
+          r.el = h('div.li', { class: i === current ? 'sel' : '', style: `top:${i * rowH}px` }, h('div.num.label-l', null, c.number), h('div.lg', null, logoImg(c.logo)),
             h('div.grow', null, h('div.label-l.one', null, c.name), r.on));
           rows.set(i, r);
           track.append(r.el);
