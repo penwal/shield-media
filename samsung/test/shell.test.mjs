@@ -4,7 +4,7 @@ import { cpSync, existsSync, readFileSync, renameSync, rmSync, writeFileSync } f
 import { join } from 'node:path';
 
 const root = join(import.meta.dirname, '..');
-const pages = join(root, 'dist/pages');
+let pages; // this run's own folder, from run.mjs
 const app = join(root, process.env.BUILD || 'dist/dev', 'app');
 const sha = (s) => createHash('sha256').update(s).digest('hex');
 
@@ -20,7 +20,8 @@ const reset = () => {
   cpSync(app, pages, { recursive: true });
 };
 
-export default async ({ part, ok, signedIn }) => {
+export default async ({ part, ok, signedIn, pages: folder }) => {
+  pages = folder;
   const running = (t) => t.page.evaluate(() => window.SHELL && window.SHELL.build);
   const open = async (t) => {
     await t.page.reload();

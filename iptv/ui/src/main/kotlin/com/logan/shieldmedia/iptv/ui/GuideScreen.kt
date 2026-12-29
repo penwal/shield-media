@@ -1,5 +1,9 @@
 package com.logan.shieldmedia.iptv.ui
 
+import kotlinx.coroutines.launch
+import com.logan.shieldmedia.iptv.SyncState
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import android.text.format.DateFormat
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
@@ -161,6 +165,10 @@ fun LiveGuideScreen(
         }
     }
 
+    val sources by repo.playlists.collectAsStateWithLifecycle()
+    val sync by repo.syncState.collectAsStateWithLifecycle()
+    val syncScope = rememberCoroutineScope()
+    val source = sources.firstOrNull { it.id == vm.playlistId }
     if (channels != null && vm.playlistId == 0L) {
         MessageState(
             "Add your Live TV",
@@ -181,6 +189,16 @@ fun LiveGuideScreen(
             Box(Modifier.weight(1f)) {
                 when {
                     channels == null -> Column(Modifier.fillMaxSize().padding(top = 200.dp)) { SkeletonRow(landscape = true) }
+                    // The source is saved, but its channels have never loaded: blocked here, or down.
+                    channels.isEmpty() && source?.channelCount == 0 -> if (sync is SyncState.Running) {
+                        Column(Modifier.fillMaxSize().padding(top = 200.dp)) { SkeletonRow(landscape = true) }
+                    } else {
+                        MessageState(
+                            "Couldn't load your channels",
+                            (sync as? SyncState.Failed)?.takeIf { it.playlist == source.name }?.message ?: "Your live TV is set up, but the service didn't answer.",
+                            action = { PrimaryButton("Try again", onClick = { syncScope.launch { repo.sync(source.id, force = true) } }) },
+                        )
+                    }
                     onHome -> LiveHome(
                         home, repo, now, covered = searchOpen,
                         onWatch = { card, filter -> watchLive(card.channel, filter, fullScreen = true) },

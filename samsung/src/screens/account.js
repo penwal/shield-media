@@ -8,6 +8,7 @@ import { Page, nav } from '../ui/nav.js';
 import { SIZES, dp, field, listItem, pinPad, screenTitle, setSize, skeleton } from '../ui/parts.js';
 import { iptv } from '../iptv/repository.js';
 import { SourcesPage } from './sources.js';
+import { checkAgain, keyLine, setupStatus, sourceLine } from '../setup.js';
 
 /** "Go to plex.tv/link and enter this code": no typing passwords with a remote. */
 export class SignInPage extends Page {
@@ -140,6 +141,14 @@ export class SettingsPage extends Page {
     this.on(session.state, () => this.draw());
     // Channel groups appear once the live TV source has loaded, and redraw as they're switched.
     this.on(iptv.changed, () => this.draw());
+    // Typing a key isn't interrupted: only the page showing these is redrawn, and only when they change.
+    let shown = '';
+    const redraw = () => {
+      const now = JSON.stringify(this.setupRows().map((r) => r.textContent));
+      if (now !== shown && this.page === 'account') this.draw();
+      shown = now;
+    };
+    [setupStatus, iptv.sync, iptv.sources].forEach((s) => this.on(s, redraw));
     this.open(this.page);
     this.claim(this.tab());
     this.findName();
@@ -224,8 +233,21 @@ export class SettingsPage extends Page {
       this.card('Server',
         this.action('server', 'Plex server', 'Select to look for your servers again', () => session.discover(), s.server.name),
         this.speedRow(s.server)),
+      this.card('From App Configurations', this.setupRows(), this.action('setup', 'Check again', 'Reads it from Plex again and adds back anything removed here', checkAgain)),
       this.card('Release dates', this.tmdbRow()),
     ];
+  }
+
+  /** What came from the App Configurations library in Plex, and whether it's working. */
+  setupRows() {
+    const s = setupStatus.value;
+    if (s.is === 'checking') return [this.info('Looking for your App Configurations library…')];
+    if (s.is === 'none') return [this.info('No App Configurations library', "This Plex account can't see one on this server")];
+    if (s.is === 'unreadable') return [this.info("Couldn't read App Configurations", "Plex didn't answer. Check again in a moment")];
+    if (!s.sources.length && !s.tmdb) return [this.info('Nothing to add', "The library is there, but its video's description has no live TV login or TMDB key")];
+    const rows = s.sources.map(sourceLine).map((l) => this.info(l.title, l.detail, l.value));
+    if (s.tmdb) rows.push(this.info('TMDB key', keyLine(s.tmdb)[1], keyLine(s.tmdb)[0]));
+    return rows;
   }
 
   live() {
@@ -249,7 +271,7 @@ export class SettingsPage extends Page {
       this.card('24/7 channels', this.toggle('247', 'Show 24/7 channels', 'They play one show or movie series nonstop', iptv.show247, (v) => iptv.setShow247(v))),
       listed.length ? this.card(`Channel groups  ·  ${listed.filter((g) => !hidden.has(g)).length} of ${all.length} on`,
         listed.map((g) => this.toggle(`group/${g}`, g, null, !hidden.has(g), (v) => iptv.setHidden(g, !v))))
-        : this.card('Channel groups', this.info('No groups to show', 'Add a live TV source to choose its channel groups here')),
+        : this.card('Channel groups', this.info('No groups to show', iptv.sources.value.length ? 'They appear once your live TV source has loaded' : 'Add a live TV source to choose its channel groups here')),
     ];
   }
 

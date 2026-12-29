@@ -112,6 +112,11 @@ class PlexSession(
         store.edit { it[Keys.SetupDone] = it[Keys.SetupDone].orEmpty() + mark }
     }
 
+    /** The next setup counts as the first one here. */
+    internal suspend fun clearSetupDone() {
+        store.edit { it.remove(Keys.SetupDone) }
+    }
+
     suspend fun start() {
         val prefs = store.data.first()
         val clientId = prefs[Keys.ClientId] ?: UUID.randomUUID().toString().also { id ->

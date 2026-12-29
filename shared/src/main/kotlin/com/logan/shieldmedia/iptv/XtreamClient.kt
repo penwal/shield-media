@@ -11,7 +11,7 @@ import kotlinx.serialization.json.jsonObject
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 
-class IptvException(message: String) : Exception(message)
+class IptvException(message: String, cause: Throwable? = null) : Exception(message, cause)
 
 /**
  * Xtream Codes "player_api". Panels disagree on types (numbers arrive as strings, ints, or null),
@@ -84,7 +84,7 @@ internal class XtreamClient(private val http: IptvHttp, private val playlist: Pl
             runCatching { return Json.parseToJsonElement(repaired) }
         }
         http.logWarning("XtreamClient", "Unparseable response (${body.length} chars): ${body.take(200)}", null)
-        throw IptvException("The server sent an unexpected response.")
+        throw IptvException("The service sent an unexpected response. $MAYBE_BLOCKED")
     }
 
     private fun repairTruncated(body: String): String? {

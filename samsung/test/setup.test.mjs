@@ -78,5 +78,37 @@ export default async ({ part, ok, signedIn }) => {
     await t.wait(1500);
     now = await kept(t);
     ok('removed stays removed', !now.sources.length && !now.key, JSON.stringify(now));
+    // Settings says so, and brings both back.
+    await t.menu('Settings');
+    await t.sees('Removed on this device');
+    await t.key('right');
+    for (let i = 0; i < 10 && !(await t.focused()).includes('Check again'); i += 1) await t.key('down');
+    await t.focusIs('Check again');
+    await t.key('ok');
+    for (let i = 0; i < 80 && !(await kept(t)).sources[0]; i += 1) await t.wait(100);
+    now = await kept(t);
+    ok('back again', now.sources.join() === 'true' && now.key === 'ab'.repeat(16), JSON.stringify(now));
+    await t.shot('settings');
+  });
+
+  // Live TV blocked on this network: the login is kept, explained, and loads once it can.
+  await part('setup-blocked', { saved: signedIn, setup: (state) => { setup(state); state.blocked = true; } }, async (t) => {
+    await t.home();
+    await t.menu('Settings');
+    await t.sees('may be blocking it');
+    await t.sees('Not loading');
+    const text = await t.text();
+    ok('no password shown', !text.includes('fake'));
+    ok('source kept', (await kept(t)).sources.join() === 'false');
+    await t.shot('settings');
+    await t.menu('Live TV');
+    await t.sees("Couldn't load your channels");
+    ok('not asked to add one', !(await t.text()).includes('Add a source'));
+    await t.shot('live');
+    t.server.state.blocked = false;
+    await t.focusIs('Try again');
+    await t.key('ok');
+    await t.sees('Watch live');
+    ok('loaded', (await kept(t)).sources.join() === 'true');
   });
 };

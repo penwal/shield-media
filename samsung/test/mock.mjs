@@ -231,6 +231,7 @@ export function mock({ app, pages, video }) {
 
     // Live TV.
     if (path === '/player_api.php') {
+      if (state.blocked) return req.socket.destroy();
       if (q.get('password') !== 'fake') return send({ user_info: { auth: 0 } });
       const action = q.get('action');
       if (!action) return send({ user_info: { auth: 1, status: 'Active', allowed_output_formats: ['m3u8', 'ts'] }, server_info: { timezone: 'America/Los_Angeles' } });

@@ -1,5 +1,6 @@
 // Goes through the whole app with the remote's keys in headless Chrome, against test/mock.mjs, and
-// saves a picture of every screen in dist/shots. `node test/run.mjs [only]` runs matching parts.
+// saves a picture of every screen in dist/shots. `node test/run.mjs [only]` runs matching
+// parts ("tv,guide": several); runs of different parts can go at the same time.
 import { execFileSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
@@ -8,7 +9,6 @@ import { mock } from './mock.mjs';
 
 const root = join(import.meta.dirname, '..');
 const dev = join(root, process.env.BUILD || 'dist/dev'); // BUILD=dist/shell tests the real build
-const pages = join(root, 'dist/pages');
 // To test an old TV's browser: CHROME=<Chromium 85's chrome.exe> PUPPETEER=<folder of puppeteer-core 5.2.1>.
 // Plain Chromium builds have no H.264, so they get a WebM.
 const old = process.env.PUPPETEER;
@@ -16,6 +16,7 @@ const puppeteer = (await import(old ? pathToFileURL(join(old, 'cjs-entry-core.js
 const video = join(root, old ? 'dist/test.webm' : 'dist/test.mp4');
 const shots = join(root, 'dist/shots');
 const only = process.argv[2];
+const pages = join(root, `dist/pages${only ? `-${only.replace(/\W/g, '_')}` : ''}`);
 const CHROME = process.env.CHROME || 'C:/Program Files/Google/Chrome/Application/chrome.exe';
 
 if (!existsSync(video)) {
@@ -40,7 +41,7 @@ const KEY = { left: 37, up: 38, right: 39, down: 40, ok: 13, back: 10009, play: 
 
 /** One run of the app in its own fresh profile. [saved]: what's in localStorage already. */
 async function part(name, { saved = {}, setup = () => {}, inject = null } = {}, body) {
-  if (only && !name.startsWith(only)) return;
+  if (only && !only.split(',').some((o) => name.startsWith(o))) return;
   parts += 1;
   console.log(name);
   const server = await mock({ app: dev, pages, video });
@@ -131,7 +132,7 @@ async function part(name, { saved = {}, setup = () => {}, inject = null } = {}, 
 
 const signedIn = { authToken: 'fake-token', accountToken: 'fake-token' };
 const withTv = (u) => ({ ...signedIn, sources: [{ id: 1, name: 'Test panel', type: 'xtream', url: u, username: 'a', password: 'fake', count: 0, lastSync: 0, formats: ['m3u8', 'ts'], timezone: 'America/Los_Angeles' }], source: 1 });
-const api = { part, ok, signedIn, withTv };
+const api = { part, ok, signedIn, withTv, pages };
 
 for (const f of ['setup', 'plex', 'live', 'shell', 'avplay']) {
   if (existsSync(join(import.meta.dirname, `${f}.test.mjs`))) await (await import(`./${f}.test.mjs`)).default(api);

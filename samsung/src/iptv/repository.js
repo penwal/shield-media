@@ -88,6 +88,19 @@ export const iptv = {
     await this.keep(full, channels);
   },
 
+  /** Saves a source without checking it first, for one that may be blocked on this network. */
+  save(source) {
+    const full = { id: Date.now(), lastSync: 0, count: 0, ...source };
+    this.sources.value = [...this.sources.value, full];
+    store.set('sources', this.sources.value);
+    if (!this.source) {
+      store.set('source', full.id);
+      this.all = null;
+      this.bump();
+    }
+    return full.id;
+  },
+
   async fetch(source) {
     this.sync.value = { is: 'running', name: source.name, step: 'Loading channels' };
     try {
@@ -120,18 +133,21 @@ export const iptv = {
     this.bump();
   },
 
+  /** Resolves with what went wrong, or null. */
   async refresh(id) {
     const source = this.sources.value.find((s) => s.id === id);
-    if (!source) return;
+    if (!source) return null;
     try {
       const fresh = { ...source };
       const channels = await this.fetch(fresh); // also notes the source's timezone, formats and guide
       await this.keep(fresh, channels);
+      return null;
     } catch (e) {
       if (id === this.activeId && !this.all) {
         this.all = [];
         this.bump();
       }
+      return e;
     }
   },
 

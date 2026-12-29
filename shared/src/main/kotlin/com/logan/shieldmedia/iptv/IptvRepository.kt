@@ -19,6 +19,7 @@ private const val EPG_REFRESH_MS = 8 * 60 * 60_000L
 private const val EPG_DAYS_BACK = 1L
 private const val EPG_DAYS_AHEAD = 7L
 private const val DAY_MS = 24 * 60 * 60_000L
+internal const val MAYBE_BLOCKED = "This internet connection may be blocking it."
 const val DEFAULT_USER_AGENT = "ShieldMedia/0.1 (Android TV)"
 private val TWENTY_FOUR_SEVEN = Regex("""\b24\s*[/x-]\s*7\b""", RegexOption.IGNORE_CASE)
 private val XTREAM_LIVE_URL = Regex("""^(.*)/live/([^/]+)/([^/]+)/(\d+)\.\w+$""")
@@ -32,7 +33,11 @@ internal class IptvHttp(client: OkHttpClient, val logWarning: (tag: String, mess
         openOnce(url, userAgent)
     } catch (e: java.io.IOException) {
         Thread.sleep(500)
-        openOnce(url, userAgent)
+        try {
+            openOnce(url, userAgent)
+        } catch (e: java.io.IOException) {
+            throw IptvException("Couldn't reach ${url.toHttpUrl().host}. $MAYBE_BLOCKED", e)
+        }
     }
 
     private fun openOnce(url: String, userAgent: String?): InputStream {
@@ -40,7 +45,7 @@ internal class IptvHttp(client: OkHttpClient, val logWarning: (tag: String, mess
         val response = client.newCall(request).execute()
         if (!response.isSuccessful) {
             response.close()
-            throw IptvException("HTTP ${response.code} from ${url.toHttpUrl().host}")
+            throw IptvException("HTTP ${response.code} from ${url.toHttpUrl().host}" + if (response.code in setOf(403, 407, 451, 511)) ". $MAYBE_BLOCKED" else "")
         }
         return response.body.byteStream()
     }
@@ -110,10 +115,16 @@ class IptvRepository(
         }
     }
 
+    /** Saves a source without checking it first, for one that may be blocked on this network; [sync] loads it. */
+    suspend fun savePlaylist(playlist: Playlist): Long = withContext(Dispatchers.IO) {
+        store.insertPlaylist(playlist).also { load() }
+    }
+
     /** Checks the new password works, then reloads the channels, whose addresses contain it. Favorites stay. */
     suspend fun changePassword(playlist: Playlist, password: String): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
-            XtreamClient(http, playlist.copy(password = password)).authenticate()
+            // Without channels there's nothing working to protect.
+            if (playlist.channelCount > 0) XtreamClient(http, playlist.copy(password = password)).authenticate()
             store.setPassword(playlist.id, password)
             load()
             sync(playlist.id, force = true).getOrThrow()
@@ -165,6 +176,11 @@ class IptvRepository(
                 load()
                 _sync.value = guideError?.let { SyncState.Failed(playlist.name, "TV guide: ${it.message}") } ?: SyncState.Idle
             }.onFailure {
+                // Stopped on purpose (the screen that asked for it closed): not a problem to show.
+                if (it is kotlinx.coroutines.CancellationException) {
+                    _sync.value = SyncState.Idle
+                    throw it
+                }
                 logWarning("IptvRepository", "Sync failed for ${playlist.name}", it)
                 _sync.value = SyncState.Failed(playlist.name, it.message ?: "Sync failed")
             }

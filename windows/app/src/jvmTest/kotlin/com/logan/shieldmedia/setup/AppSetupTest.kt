@@ -21,6 +21,8 @@ import kotlin.test.assertNull
 /** The whole way from a made-up Plex server and live TV panel to the app's own database. */
 class AppSetupTest {
     private var library = "App Configurations"
+    /** Drops the connection to the live TV service, as some networks do. */
+    private var blocked = false
     private var password = "pw1"
     private var description = ""
     private val key = "0123456789abcdef0123456789abcdef"
@@ -29,6 +31,7 @@ class AppSetupTest {
     private val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
         createContext("/") { x ->
             val q = x.requestURI.rawQuery.orEmpty()
+            if (blocked && x.requestURI.path.endsWith(".php")) return@createContext x.close()
             val body = when (x.requestURI.path) {
                 "/identity" -> "{}"
                 "/library/sections" -> """{"MediaContainer":{"Directory":[{"key":"1","title":"Movies","type":"movie"},{"key":"9","title":"$library","type":"movie"}]}}"""
@@ -113,6 +116,37 @@ class AppSetupTest {
         setup.apply(ready())
         assertEquals(1, iptv.playlists.value.size)
         assertEquals(fresher, session.tmdbKey())
+
+        // Live TV blocked on this network: the details are kept and explained, and load once it isn't.
+        fun shown() = (setup.status.value as SetupStatus.Found).sources.single().line(iptv.playlists.value, iptv.syncState.value)
+        iptv.deletePlaylist(iptv.playlists.value.single().id)
+        session.signOut()
+        session.setTmdbKey("")
+        validKeys -= fresher
+        blocked = true
+        session.connect(resource)
+        assertEquals(false, setup.apply(ready()))
+        assertEquals(listOf(0), iptv.playlists.value.map { it.channelCount })
+        assertEquals(iptv.playlists.value.single().id, iptv.activePlaylistId.value)
+        assertEquals(fresher, session.tmdbKey())
+        assertEquals(SetupKey.NotWorking, (setup.status.value as SetupStatus.Found).tmdb)
+        assertEquals("Not loading", shown().value)
+        assertEquals(true, "may be blocking it" in shown().detail && "bob" in shown().detail && "pw2" !in shown().detail, shown().detail)
+        blocked = false
+        validKeys += fresher
+        assertEquals(true, setup.apply(ready()))
+        assertEquals(listOf(1), iptv.playlists.value.map { it.channelCount })
+        assertEquals("Working", shown().value)
+        assertEquals(SetupKey.InUse, (setup.status.value as SetupStatus.Found).tmdb)
+
+        // Removed here, then brought back with "Check again".
+        iptv.deletePlaylist(iptv.playlists.value.single().id)
+        setup.apply(ready())
+        assertEquals("Removed", shown().value)
+        val again = launch { setup.run() }
+        setup.checkAgain()
+        withTimeout(20_000) { while (iptv.playlists.value.singleOrNull()?.channelCount != 1) delay(50) }
+        again.cancel()
 
         // An ordinary library's descriptions are never read.
         iptv.deletePlaylist(iptv.playlists.value.single().id)

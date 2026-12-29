@@ -3,6 +3,8 @@
 
 export class IptvError extends Error {}
 
+const MAYBE_BLOCKED = 'This internet connection may be blocking it.';
+
 export async function fetchFrom(url, timeout = 60000) {
   const go = async () => {
     const stop = new AbortController();
@@ -15,9 +17,9 @@ export async function fetchFrom(url, timeout = 60000) {
   };
   // Panels drop connections often; one quick retry hides most of it.
   const r = await go().catch(() => new Promise((ok) => { setTimeout(ok, 500); }).then(go)).catch(() => {
-    throw new IptvError(`Couldn't reach ${hostOf(url)}. Check the address.`);
+    throw new IptvError(`Couldn't reach ${hostOf(url)}. ${MAYBE_BLOCKED}`);
   });
-  if (!r.ok) throw new IptvError(`HTTP ${r.status} from ${hostOf(url)}`);
+  if (!r.ok) throw new IptvError(`HTTP ${r.status} from ${hostOf(url)}${[403, 407, 451, 511].includes(r.status) ? `. ${MAYBE_BLOCKED}` : ''}`);
   return r;
 }
 

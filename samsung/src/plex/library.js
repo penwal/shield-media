@@ -49,9 +49,10 @@ export class Plex {
 
   /** The server's libraries, without the one that only holds this app's setup. */
   async sections() { return ((await this.get('/library/sections')).Directory || []).filter((s) => !isSetupLibrary(s.title)); }
-  /** The descriptions in the setup library; none when this account can't see one. */
+  /** The descriptions in the setup library; null when this account can't see one. */
   async setupTexts() {
     const found = ((await this.get('/library/sections')).Directory || []).filter((s) => isSetupLibrary(s.title));
+    if (!found.length) return null;
     const items = await Promise.all(found.map((s) => this.sectionItems(s.key, 0, 20)));
     return items.flatMap((x) => x.items).map((m) => [m.summary, m.tagline].filter(Boolean).join('\n')).filter((t) => t.trim());
   }

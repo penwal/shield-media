@@ -598,6 +598,7 @@ private fun MainScaffold(
                         onOpenPlayerTest = { navController.navigate(PLAYER_TEST_ROUTE) },
                         iptv = container.iptv,
                         footballVision = container.footballVision,
+                        setup = container.setup,
                     )
                 }
                 composable(PLAYER_TEST_ROUTE) { PlayerTestScreen(onPlay) }

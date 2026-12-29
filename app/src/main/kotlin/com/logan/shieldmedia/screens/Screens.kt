@@ -62,6 +62,9 @@ import com.logan.shieldmedia.settings.LiveBuffer
 import com.logan.shieldmedia.settings.UiSize
 import com.logan.shieldmedia.settings.PlayerSettings
 import com.logan.shieldmedia.settings.SettingsRepository
+import com.logan.shieldmedia.setup.AppSetup
+import com.logan.shieldmedia.setup.SetupStatus
+import com.logan.shieldmedia.setup.line
 import kotlinx.coroutines.launch
 
 @Composable
@@ -93,7 +96,11 @@ fun SettingsScreen(
     onOpenPlayerTest: () -> Unit,
     iptv: IptvRepository,
     footballVision: FootballVision,
+    setup: AppSetup,
 ) {
+    val setupStatus by setup.status.collectAsState()
+    val playlists by iptv.playlists.collectAsState()
+    val sync by iptv.syncState.collectAsState()
     val footballState by footballVision.state.collectAsState()
     val settings by repository.playerSettings.collectAsState(initial = PlayerSettings())
     val plexState by plexSession.state.collectAsState()
@@ -126,7 +133,8 @@ fun SettingsScreen(
     var show247 by remember { mutableStateOf(iptv.show247) }
     var groupList by remember { mutableStateOf<Pair<Long, List<String>>?>(null) }
     var hiddenGroups by remember { mutableStateOf(emptySet<String>()) }
-    LaunchedEffect(iptv) {
+    // Again once a source has loaded or changed.
+    LaunchedEffect(playlists) {
         iptv.load()
         val id = iptv.activePlaylistId.value
         if (id != 0L) {
@@ -185,7 +193,29 @@ fun SettingsScreen(
                                         },
                                         { SpeedTestRow(plexLibrary, s.server) },
                                     )
-                                    card("Release dates", { TmdbKeyRow(plexSession, plexLibrary) })
+                                    val found = setupStatus as? SetupStatus.Found
+                                    cardRows(
+                                        "From App Configurations",
+                                        buildList<@Composable () -> Unit> {
+                                            when (val status = setupStatus) {
+                                                SetupStatus.Checking -> add { InfoRow("Looking for your App Configurations library…") }
+                                                SetupStatus.NoLibrary -> add { InfoRow("No App Configurations library", "This Plex account can't see one on ${s.server.name}") }
+                                                SetupStatus.Unreadable -> add { InfoRow("Couldn't read App Configurations", "Plex didn't answer. Check again in a moment") }
+                                                is SetupStatus.Found -> {
+                                                    status.sources.forEach { source ->
+                                                        val line = source.line(playlists, sync)
+                                                        add { InfoRow(line.title, line.detail, line.value) }
+                                                    }
+                                                    status.tmdb?.let { add { InfoRow("TMDB key", it.detail, it.label) } }
+                                                    if (status.sources.isEmpty() && status.tmdb == null) {
+                                                        add { InfoRow("Nothing to add", "The library is there, but its video's description has no live TV login or TMDB key") }
+                                                    }
+                                                }
+                                            }
+                                            add { ActionRow("Check again", "Reads it from Plex again and adds back anything removed here") { setup.checkAgain() } }
+                                        },
+                                    ) { it() }
+                                    card("Release dates", { TmdbKeyRow(plexSession, plexLibrary, found?.tmdb) })
                                 } else {
                                     card(
                                         "Profile",
@@ -266,7 +296,7 @@ fun SettingsScreen(
                                 val (playlistId, all) = groupList ?: (0L to emptyList())
                                 val listed = if (show247) all else all.filterNot(iptv::is247)
                                 if (listed.isEmpty()) {
-                                    card("Channel groups", { InfoRow("No groups to show", "Add a live TV source to choose its channel groups here") })
+                                    card("Channel groups", { InfoRow("No groups to show", if (playlists.isEmpty()) "Add a live TV source to choose its channel groups here" else "They appear once your live TV source has loaded") })
                                 } else {
                                     val shown = listed.count { it !in hiddenGroups }
                                     cardRows("Channel groups  ·  $shown of ${all.size} on", listed) { group ->
@@ -447,15 +477,16 @@ private fun InfoRow(label: String, detail: String? = null, value: String? = null
 }
 
 @Composable
-private fun TmdbKeyRow(session: PlexSession, library: PlexLibrary) {
+private fun TmdbKeyRow(session: PlexSession, library: PlexLibrary, fromPlex: Any?) {
     var key by remember { mutableStateOf<String?>(null) }
     var status by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(Unit) { key = session.tmdbKey().orEmpty() }
+    // Again when a key arrives from Plex.
+    LaunchedEffect(fromPlex) { key = session.tmdbKey().orEmpty() }
     val current = key ?: return
     // Saved and checked shortly after typing stops.
     LaunchedEffect(current) {
         kotlinx.coroutines.delay(700)
-        session.setTmdbKey(current)
+        if (current.trim() != session.tmdbKey().orEmpty()) session.setTmdbKey(current)
         status = when {
             current.isBlank() -> null
             library.checkTmdbKey(current) -> "Key works: New & Coming Soon shows streaming and Blu-ray dates."
